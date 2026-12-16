@@ -1,0 +1,26 @@
+spring:
+  application:
+    name: fuseflow
+  datasource:
+    url: ${FUSEFLOW_DB_URL:jdbc:postgresql://localhost:5432/fuseflow}
+    username: ${FUSEFLOW_DB_USER:fuseflow}
+    password: ${FUSEFLOW_DB_PASSWORD:fuseflow}
+  flyway:
+    enabled: false
+
+fuseflow:
+  schema:
+    expected-version: 1
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      group:
+        readiness:
+          include: readinessState,db,schemaVersion
