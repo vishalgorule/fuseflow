@@ -1,0 +1,8 @@
+.git
+.idea
+docs
+docs
+**/target
+fuseflow-dashboard/node_modules
+fuseflow-dashboard/dist
+.env

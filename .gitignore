@@ -1,8 +1,13 @@
-HELP.md
 target/
 .mvn/wrapper/maven-wrapper.jar
 !**/src/main/**/target/
 !**/src/test/**/target/
+
+### Local environment and frontend ###
+.env
+node_modules/
+coverage/
+*.local
 
 ### STS ###
 .apt_generated
@@ -32,4 +37,4 @@ build/
 ### VS Code ###
 .vscode/
 
-docs
+/docs/

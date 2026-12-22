@@ -1,50 +1,112 @@
 # FuseFlow
 
-Distributed workflow orchestration platform. Design documents are in [`docs/`](docs/README.md).
+Distributed workflow orchestration platform. The architecture plan is in
+[`docs-1/`](docs/README.md). The old design in [`docs/`](docs/README.md) is kept as
+decision history and is superseded.
 
-## Phase 0 setup
+This repo is at milestone **M0 — repo setup**. The modules are skeletons. They have no
+workflow logic yet. M1 starts the storage layer.
 
-Requirements: Java 25, Docker.
+## Requirements
+
+- Java 25
+- Docker with Docker Compose
+- Node 24 and npm (for the dashboard)
+
+## Quick start
 
 ```bash
-docker compose up -d          # starts Postgres 16 on localhost:5432 and runs the migration job
-./mvnw verify                 # build, unit tests, migration test, Spotless check
+./mvnw verify                 # build, unit tests, Flyway migration test
+
+cd fuseflow-dashboard
+npm ci
+npm run build
+npm test
+cd ..
+
+docker compose up --build     # Postgres 16, migration job, dev process
 ```
 
-Run the separate migration job again after adding a migration:
+Check the dev process after Compose starts it:
+
+```bash
+curl http://localhost:8081/healthz
+curl http://localhost:8081/readyz
+docker compose logs dev
+```
+
+The API listens on `http://localhost:8080`. The health endpoints are on port 8081.
+
+Stop and reset local data:
+
+```bash
+docker compose down -v
+```
+
+## Local dev process without Docker build
+
+Start the database and run migrations:
+
+```bash
+docker compose up -d postgres
+docker compose run --rm migrate
+```
+
+Then run the one-process dev mode on the host:
+
+```bash
+./mvnw -pl fuseflow-api -am spring-boot:run -Dspring-boot.run.profiles=dev
+```
+
+The `dev` profile starts the API, history, and matching roles in one process. See
+[ADR-0001](docs/adr/0001-service-roles-api-history-matching-worker.md).
+
+## Compose services
+
+| Service | Image / build | Purpose |
+|---------|---------------|---------|
+| `postgres` | `postgres:16` | Database `fuseflow_metadata` on port 5432 |
+| `migrate` | `flyway/flyway:11` | Applies `fuseflow-persistence/src/main/resources/db/migration`, then exits |
+| `dev` | `Dockerfile.dev` | One-process dev mode: API, history, matching |
+
+Local defaults: user `fuseflow`, password `fuseflow`. Copy `.env.example` to `.env` to
+override them. Do not commit `.env`.
+
+## Modules
+
+| Module | Type | Purpose |
+|--------|------|---------|
+| `fuseflow-persistence` | library | Storage SPI, Postgres adapters, Flyway migrations (M1) |
+| `fuseflow-history` | service | Owns history shards and workflow state machines (M2) |
+| `fuseflow-matching` | service | Owns task queue partitions and dispatch (M3) |
+| `fuseflow-api` | service | REST and gRPC API for clients, workers, and dashboard (M2) |
+| `fuseflow-internal-worker` | service | Runs system workflows in `fuseflow-system` (M5) |
+| `fuseflow-sdk` | library | Java SDK: annotations, replay, worker loops (M2) |
+| `fuseflow-dashboard` | React app | Browser console (M8) |
+
+## Migrations
+
+Migrations are in `fuseflow-persistence/src/main/resources/db/migration`. Run the
+migration job again after adding a migration:
 
 ```bash
 docker compose run --rm migrate
 ```
 
-Start the engine service against the Compose database:
+The migration test uses Testcontainers with `postgres:16`. It is skipped when Docker is
+not available.
 
-```bash
-./mvnw -B package && java -jar fuseflow-engine/target/fuseflow-engine-0.0.1-SNAPSHOT.jar
-```
+## CI
 
-The engine does not run migrations. Its readiness endpoint is
-`http://localhost:8080/actuator/health/readiness`. It is `UP` only when Postgres is
-reachable and `fuseflow_meta.schema_version` matches `fuseflow.schema.expected-version`.
+`.github/workflows/ci.yml` runs two jobs:
 
-Default database settings: URL `jdbc:postgresql://localhost:5432/fuseflow`, user
-`fuseflow`, password `fuseflow`. Override them with `FUSEFLOW_DB_URL`,
-`FUSEFLOW_DB_USER`, and `FUSEFLOW_DB_PASSWORD`.
+- Backend: `./mvnw -B verify` (build, unit tests, Flyway migration test).
 
-The target production design runs Flyway in a separate migration job with the
-`fuseflow_migrator` role before rollout (ADR-0013). The engine then runs with DML rights
-and checks the schema version at readiness.
+## Development conventions
 
-## Services
-
-The Maven modules match the services in [ADR-0011](docs/adr/0011-five-services-timer-in-engine.md),
-the production hardening rules in [ADR-0012](docs/adr/0012-production-ready-core.md), and
-the review fixes in [ADR-0013](docs/adr/0013-production-review-fixes.md).
-
-| Module | Service | Purpose |
-|--------|---------|---------|
-| `fuseflow-engine` | engine | Core: registry, history, scheduler, matching, timer, outbox writes. Owns all workflow tables and is the only database writer. Spring Boot host; Flyway migration resources run through a separate migration job |
-| `fuseflow-api` | api | Commands and queries. Stateless, no database access; calls the engine over internal gRPC |
-| `fuseflow-api-gateway` | api-gateway | Required public REST edge: TLS, API-key check with scopes, private forwarding to the API, rate limit, request size limit |
-| `fuseflow-worker-gateway` | worker-gateway | Worker connections over gRPC. Stateless, no database access |
-| `fuseflow-sdk` | SDK library | Java client runtime for workers |
+- Keep shared dependencies and versions in the root `pom.xml`.
+  - Put a dependency used by all modules in the root `<dependencies>`.
+  - Put a dependency used by some modules in the root `<dependencyManagement>`. Then list it in the module POM without a version.
+  - The Spring Boot parent manages third-party versions. Do not repeat versions in module POMs.
+  - Do not add a plugin to each module if the root `pom.xml` can configure it in `pluginManagement`.
+- Dashboard: `npm ci`, `npm run build`, `npm test`.

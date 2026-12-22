@@ -1,0 +1,13 @@
+FROM eclipse-temurin:25-jdk AS build
+WORKDIR /workspace
+COPY . .
+RUN chmod +x mvnw && ./mvnw -B -DskipTests -pl fuseflow-api -am package
+
+FROM eclipse-temurin:25-jre
+RUN groupadd --system --gid 10001 fuseflow \
+    && useradd --system --uid 10001 --gid fuseflow --home-dir /app --shell /usr/sbin/nologin fuseflow
+WORKDIR /app
+COPY --from=build /workspace/fuseflow-api/target/fuseflow-api-0.0.1-SNAPSHOT.jar app.jar
+USER 10001:10001
+EXPOSE 8080 8081
+ENTRYPOINT ["java", "-XX:MaxRAMPercentage=75", "-jar", "/app/app.jar"]

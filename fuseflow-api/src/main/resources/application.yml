@@ -1,0 +1,26 @@
+spring:
+  application:
+    name: fuseflow-api
+
+server:
+  port: 8080
+
+management:
+  server:
+    port: 8081
+  endpoints:
+    web:
+      base-path: /
+      exposure:
+        include: health
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      group:
+        liveness:
+          additional-path: management:/healthz
+          include: livenessState
+        readiness:
+          additional-path: management:/readyz
+          include: readinessState

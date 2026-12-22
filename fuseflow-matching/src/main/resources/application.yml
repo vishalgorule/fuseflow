@@ -1,0 +1,24 @@
+spring:
+  application:
+    name: fuseflow-matching
+
+server:
+  port: 8081
+
+management:
+  endpoints:
+    web:
+      base-path: /
+      exposure:
+        include: health
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      group:
+        liveness:
+          additional-path: server:/healthz
+          include: livenessState
+        readiness:
+          additional-path: server:/readyz
+          include: readinessState

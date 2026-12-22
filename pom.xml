@@ -1,42 +1,59 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
          xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
     <modelVersion>4.0.0</modelVersion>
     <parent>
         <groupId>org.springframework.boot</groupId>
         <artifactId>spring-boot-starter-parent</artifactId>
         <version>4.2.0</version>
-        <relativePath/> <!-- lookup parent from repository -->
+        <relativePath/>
     </parent>
+
     <groupId>io.fuseflow</groupId>
     <artifactId>fuseflow-parent</artifactId>
     <version>0.0.1-SNAPSHOT</version>
     <packaging>pom</packaging>
 
     <name>FuseFlow</name>
-    <description>FuseFlow — distributed workflow orchestration platform</description>
+    <description>FuseFlow - distributed workflow orchestration platform</description>
 
     <modules>
-        <module>fuseflow-engine</module>
-        <module>fuseflow-api</module>
-        <module>fuseflow-api-gateway</module>
-        <module>fuseflow-worker-gateway</module>
+        <module>fuseflow-persistence</module>
         <module>fuseflow-sdk</module>
+        <module>fuseflow-history</module>
+        <module>fuseflow-matching</module>
+        <module>fuseflow-api</module>
+        <module>fuseflow-internal-worker</module>
     </modules>
 
     <properties>
         <java.version>25</java.version>
-        <grpc.version>${grpc-java.version}</grpc.version>
-        <protobuf.version>${protobuf-java.version}</protobuf.version>
-        <spotless.version>3.12.0</spotless.version>
-        <google-java-format.version>2.0.0</google-java-format.version>
+        <!-- Keep in sync with the Spring Boot parent version above. -->
+        <spring-boot.version>4.2.0</spring-boot.version>
     </properties>
 
     <dependencyManagement>
         <dependencies>
+            <!-- Internal modules -->
             <dependency>
                 <groupId>io.fuseflow</groupId>
-                <artifactId>fuseflow-engine</artifactId>
+                <artifactId>fuseflow-persistence</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>io.fuseflow</groupId>
+                <artifactId>fuseflow-sdk</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>io.fuseflow</groupId>
+                <artifactId>fuseflow-history</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>io.fuseflow</groupId>
+                <artifactId>fuseflow-matching</artifactId>
                 <version>${project.version}</version>
             </dependency>
             <dependency>
@@ -46,50 +63,76 @@
             </dependency>
             <dependency>
                 <groupId>io.fuseflow</groupId>
-                <artifactId>fuseflow-api-gateway</artifactId>
+                <artifactId>fuseflow-internal-worker</artifactId>
                 <version>${project.version}</version>
             </dependency>
+
+            <!-- Shared third-party dependencies. Versions come from the Spring Boot parent. -->
             <dependency>
-                <groupId>io.fuseflow</groupId>
-                <artifactId>fuseflow-worker-gateway</artifactId>
-                <version>${project.version}</version>
+                <groupId>org.springframework.boot</groupId>
+                <artifactId>spring-boot-starter-actuator</artifactId>
+                <version>${spring-boot.version}</version>
             </dependency>
             <dependency>
-                <groupId>io.fuseflow</groupId>
-                <artifactId>fuseflow-sdk</artifactId>
-                <version>${project.version}</version>
+                <groupId>org.springframework.boot</groupId>
+                <artifactId>spring-boot-starter-webmvc</artifactId>
+                <version>${spring-boot.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.springframework.boot</groupId>
+                <artifactId>spring-boot-starter-test</artifactId>
+                <version>${spring-boot.version}</version>
+                <scope>test</scope>
+            </dependency>
+            <dependency>
+                <groupId>org.flywaydb</groupId>
+                <artifactId>flyway-core</artifactId>
+                <version>${flyway.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.flywaydb</groupId>
+                <artifactId>flyway-database-postgresql</artifactId>
+                <version>${flyway.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.postgresql</groupId>
+                <artifactId>postgresql</artifactId>
+                <version>${postgresql.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.testcontainers</groupId>
+                <artifactId>testcontainers-postgresql</artifactId>
+                <version>${testcontainers.version}</version>
+                <scope>test</scope>
+            </dependency>
+            <dependency>
+                <groupId>org.testcontainers</groupId>
+                <artifactId>testcontainers-junit-jupiter</artifactId>
+                <version>${testcontainers.version}</version>
+                <scope>test</scope>
             </dependency>
         </dependencies>
     </dependencyManagement>
 
+    <dependencies>
+        <!-- All modules use the same test stack. -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+
     <build>
-        <plugins>
-            <plugin>
-                <groupId>com.diffplug.spotless</groupId>
-                <artifactId>spotless-maven-plugin</artifactId>
-                <version>${spotless.version}</version>
-                <configuration>
-                    <java>
-                        <googleJavaFormat>
-                            <version>${google-java-format.version}</version>
-                            <style>GOOGLE</style>
-                        </googleJavaFormat>
-                        <removeUnusedImports/>
-                        <trimTrailingWhitespace/>
-                        <endWithNewline/>
-                    </java>
-                </configuration>
-                <executions>
-                    <execution>
-                        <id>spotless-check</id>
-                        <phase>verify</phase>
-                        <goals>
-                            <goal>check</goal>
-                        </goals>
-                    </execution>
-                </executions>
-            </plugin>
-        </plugins>
+        <pluginManagement>
+            <plugins>
+                <!-- Services enable this plugin to build a runnable jar. -->
+                <plugin>
+                    <groupId>org.springframework.boot</groupId>
+                    <artifactId>spring-boot-maven-plugin</artifactId>
+                </plugin>
+            </plugins>
+        </pluginManagement>
     </build>
 
 </project>
