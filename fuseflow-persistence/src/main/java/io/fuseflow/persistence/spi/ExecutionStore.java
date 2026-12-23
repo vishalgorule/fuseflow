@@ -1,0 +1,85 @@
+package io.fuseflow.persistence.spi;
+
+import io.fuseflow.persistence.spi.model.*;
+import io.fuseflow.persistence.spi.model.ShardTask.ShardTaskKind;
+
+import java.time.Duration;
+import java.time.Instant;
+import java.util.List;
+import java.util.Set;
+import java.util.UUID;
+
+/**
+ * Shard-scoped execution storage. All writes are atomic and fenced by the shard range id.
+ */
+public interface ExecutionStore {
+
+    ShardState getShardState(int shardId);
+
+    /**
+     * Conditional claim. Returns the new state with incremented range id, or null if held.
+     */
+    ShardState claimShard(int shardId, String ownerId, Duration ttl);
+
+    /**
+     * Batch lease renewal. Returns the number of leases renewed.
+     */
+    int renewShards(String ownerId, List<ShardLease> leases, Duration ttl);
+
+    boolean releaseShard(int shardId, String ownerId, long rangeId);
+
+    CurrentExecution getCurrentExecution(int shardId, UUID namespaceId, String workflowId);
+
+    /**
+     * Returns null if the execution does not exist.
+     */
+    ExecutionLoad loadExecution(int shardId, UUID namespaceId, String workflowId, UUID runId);
+
+    /**
+     * Atomically creates the run, current pointer, events, and shard tasks. Validates the shard range
+     * id, reuse policy, and conflict policy in the same transaction.
+     */
+    CreateExecutionResult createExecution(CreateExecutionRequest request);
+
+    /**
+     * Conditional transition write. Fails with {@link StoreException.Fenced} on a stale range id and
+     * with {@link StoreException.Conflict} on a version mismatch. No partial write is kept.
+     */
+    ExecutionUpdateResult updateExecution(ExecutionUpdateRequest request);
+
+    /**
+     * Paged immutable history read. {@code toEventId} is inclusive; {@code maxBytes} >= 1.
+     */
+    List<HistoryEvent> getHistory(
+            int shardId,
+            UUID namespaceId,
+            String workflowId,
+            UUID runId,
+            long fromEventId,
+            long toEventId,
+            int maxBytes);
+
+    /**
+     * Idempotent by dedupe key. Returns tasks with task ids.
+     */
+    List<ShardTask> appendShardTasks(int shardId, List<ShardTask> tasks);
+
+    /**
+     * Claims ready tasks of the given kinds for a short lease. Does not hold a transaction while the
+     * caller processes them.
+     */
+    List<ShardTask> pollShardTasks(int shardId, Set<ShardTaskKind> kinds, Instant now, int limit);
+
+    /**
+     * Marks a task done when {@code retryAt} is null; otherwise makes it ready at that time.
+     */
+    void completeShardTask(int shardId, long taskId, Instant retryAt);
+
+    /**
+     * Retention deletion. With a non-null {@code upToEventId}, deletes history and snapshots up to
+     * that event. With null, deletes the whole execution, its current pointer, tasks, and history.
+     * Returns the number of history events deleted.
+     */
+    int deleteExecutionData(
+            int shardId, UUID namespaceId, String workflowId, UUID runId, Long upToEventId);
+}

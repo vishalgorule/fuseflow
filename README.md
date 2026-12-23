@@ -1,11 +1,11 @@
 # FuseFlow
 
 Distributed workflow orchestration platform. The architecture plan is in
-[`docs-1/`](docs/README.md). The old design in [`docs/`](docs/README.md) is kept as
-decision history and is superseded.
+[`docs/`](docs/README.md).
 
-This repo is at milestone **M0 — repo setup**. The modules are skeletons. They have no
-workflow logic yet. M1 starts the storage layer.
+This repo is at milestone **M1 — Storage SPI and Postgres reference backend**. The
+`fuseflow-persistence` module has the storage interfaces, models, and Postgres adapters.
+The service modules are still skeletons.
 
 ## Requirements
 
@@ -95,12 +95,6 @@ docker compose run --rm migrate
 
 The migration test uses Testcontainers with `postgres:16`. It is skipped when Docker is
 not available.
-
-## CI
-
-`.github/workflows/ci.yml` runs two jobs:
-
-- Backend: `./mvnw -B verify` (build, unit tests, Flyway migration test).
 
 ## Development conventions
 
