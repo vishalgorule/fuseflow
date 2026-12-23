@@ -7,15 +7,17 @@ import org.springframework.boot.ApplicationRunner;
 import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Component;
 
-/** Reports the roles that run in the local single-process dev mode. */
+/**
+ * Reports the roles that run in the local single-process dev mode.
+ */
 @Component
 @Profile("dev")
 class DevModeReporter implements ApplicationRunner {
 
-  private static final Logger log = LoggerFactory.getLogger(DevModeReporter.class);
+    private static final Logger log = LoggerFactory.getLogger(DevModeReporter.class);
 
-  @Override
-  public void run(ApplicationArguments args) {
-    log.info("FuseFlow dev mode started: API, HISTORY, and MATCHING in one process");
-  }
+    @Override
+    public void run(ApplicationArguments args) {
+        log.info("FuseFlow dev mode started: API, HISTORY, and MATCHING in one process");
+    }
 }
