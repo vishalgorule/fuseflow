@@ -35,18 +35,25 @@ public final class PostgresExecutionStore implements ExecutionStore {
     private final JdbcClient jdbc;
     private final TransactionTemplate tx;
     private final String schema;
+    private final String metadataSchema;
     private final Duration pollLease;
 
     public PostgresExecutionStore(DataSource dataSource) {
-        this(dataSource, DEFAULT_SCHEMA, DEFAULT_POLL_LEASE);
+        this(dataSource, DEFAULT_SCHEMA, PostgresMetadataStore.DEFAULT_SCHEMA, DEFAULT_POLL_LEASE);
     }
 
     public PostgresExecutionStore(DataSource dataSource, String schema) {
-        this(dataSource, schema, DEFAULT_POLL_LEASE);
+        this(dataSource, schema, PostgresMetadataStore.DEFAULT_SCHEMA, DEFAULT_POLL_LEASE);
     }
 
     public PostgresExecutionStore(DataSource dataSource, String schema, Duration pollLease) {
+        this(dataSource, schema, PostgresMetadataStore.DEFAULT_SCHEMA, pollLease);
+    }
+
+    public PostgresExecutionStore(
+            DataSource dataSource, String schema, String metadataSchema, Duration pollLease) {
         this.schema = PostgresSupport.schema(schema);
+        this.metadataSchema = PostgresSupport.schema(metadataSchema);
         if (pollLease == null || pollLease.isNegative() || pollLease.isZero()) {
             throw new IllegalArgumentException("pollLease must be positive");
         }
@@ -266,6 +273,13 @@ public final class PostgresExecutionStore implements ExecutionStore {
         return tx.execute(
                 status -> {
                     fence(request.shardId(), request.rangeId());
+
+                    if (request.requestId() != null) {
+                        CreateExecutionResult duplicate = claimRequestId(request);
+                        if (duplicate != null) {
+                            return duplicate;
+                        }
+                    }
 
                     CurrentExecution existing =
                             findCurrent(request.shardId(), request.namespaceId(), request.workflowId(), true);
@@ -597,6 +611,22 @@ public final class PostgresExecutionStore implements ExecutionStore {
     }
 
     @Override
+    public void failShardTask(int shardId, long taskId) {
+        tx.execute(
+                status -> {
+                    jdbc.sql(
+                                    "UPDATE "
+                                            + schema
+                                            + ".shard_tasks SET state = 'FAILED'"
+                                            + " WHERE shard_id = :shardId AND task_id = :taskId")
+                            .param("shardId", shardId)
+                            .param("taskId", taskId)
+                            .update();
+                    return null;
+                });
+    }
+
+    @Override
     public int deleteExecutionData(
             int shardId, UUID namespaceId, String workflowId, UUID runId, Long upToEventId) {
         return tx.execute(
@@ -652,7 +682,7 @@ public final class PostgresExecutionStore implements ExecutionStore {
                                         "DELETE FROM "
                                                 + schema
                                                 + ".shard_tasks WHERE shard_id = :shardId AND run_id = :runId"
-                                                + " AND state = 'DONE'")
+                                                + " AND state IN ('DONE', 'FAILED')")
                                 .param("shardId", shardId)
                                 .param("runId", runId)
                                 .update();
@@ -717,6 +747,100 @@ public final class PostgresExecutionStore implements ExecutionStore {
         if (updated == 0) {
             throw new StoreException.Fenced("Shard is not owned at range id " + rangeId);
         }
+    }
+
+    /**
+     * Claims the request ID inside the create transaction. Returns null when this run owns the
+     * record, or the existing run when an active record points to a live execution.
+     */
+    private CreateExecutionResult claimRequestId(CreateExecutionRequest request) {
+        Instant expiresAt = request.requestIdExpiresAt();
+        if (expiresAt == null) {
+            throw new StoreException.InvalidArgument(
+                    "requestIdExpiresAt is required when requestId is set");
+        }
+        String claimSql =
+                "INSERT INTO "
+                        + metadataSchema
+                        + ".request_id_records AS r (namespace_id, workflow_id, request_id, run_id,"
+                        + " created_at, expires_at)"
+                        + " VALUES (:namespaceId, :workflowId, :requestId, :runId, :createdAt, :expiresAt)"
+                        + " ON CONFLICT (namespace_id, workflow_id, request_id) DO UPDATE SET"
+                        + " run_id = EXCLUDED.run_id, created_at = EXCLUDED.created_at,"
+                        + " expires_at = EXCLUDED.expires_at"
+                        + " WHERE r.expires_at <= now()"
+                        + " RETURNING run_id";
+        for (int attempt = 0; attempt < 3; attempt++) {
+            UUID claimed =
+                    jdbc.sql(claimSql)
+                            .param("namespaceId", request.namespaceId())
+                            .param("workflowId", request.workflowId())
+                            .param("requestId", request.requestId())
+                            .param("runId", request.runId())
+                            .param("createdAt", ts(request.startTime()))
+                            .param("expiresAt", ts(expiresAt))
+                            .query((rs, rowNum) -> uuid(rs, "run_id"))
+                            .optional()
+                            .orElse(null);
+            if (request.runId().equals(claimed)) {
+                return null;
+            }
+            ExistingRequestId existing = findRequestIdRecord(request);
+            if (existing == null || !existing.active()) {
+                if (existing != null) {
+                    deleteRequestIdRecord(request, existing.runId());
+                }
+                continue;
+            }
+            ExecutionRecord execution =
+                    findExecution(
+                            request.shardId(),
+                            request.namespaceId(),
+                            request.workflowId(),
+                            existing.runId(),
+                            true);
+            if (execution == null) {
+                deleteRequestIdRecord(request, existing.runId());
+                continue;
+            }
+            return new CreateExecutionResult(
+                    CreateOutcome.EXISTING,
+                    execution.runId(),
+                    execution.nextEventId(),
+                    execution.dbRecordVersion());
+        }
+        throw new StoreException.Conflict("Could not claim request ID: " + request.requestId());
+    }
+
+    private ExistingRequestId findRequestIdRecord(CreateExecutionRequest request) {
+        return jdbc.sql(
+                        "SELECT run_id, (expires_at > now()) AS active FROM "
+                                + metadataSchema
+                                + ".request_id_records WHERE namespace_id = :namespaceId"
+                                + " AND workflow_id = :workflowId AND request_id = :requestId FOR UPDATE")
+                .param("namespaceId", request.namespaceId())
+                .param("workflowId", request.workflowId())
+                .param("requestId", request.requestId())
+                .query(
+                        (rs, rowNum) ->
+                                new ExistingRequestId(
+                                        uuid(rs, "run_id"), rs.getBoolean("active")))
+                .optional()
+                .orElse(null);
+    }
+
+    private void deleteRequestIdRecord(CreateExecutionRequest request, UUID runId) {
+        jdbc.sql(
+                        "DELETE FROM "
+                                + metadataSchema
+                                + ".request_id_records WHERE namespace_id = :namespaceId"
+                                + " AND workflow_id = :workflowId AND request_id = :requestId"
+                                + " AND run_id = :runId")
+                .param("namespaceId", request.namespaceId())
+                .param("workflowId", request.workflowId())
+                .param("requestId", request.requestId())
+                .param("runId", runId)
+                .update();
     }
 
     private void terminateCurrentRun(ExecutionRecord existing) {
@@ -892,6 +1016,9 @@ public final class PostgresExecutionStore implements ExecutionStore {
                                         instant(rs, "updated_at")))
                 .optional()
                 .orElse(null);
+    }
+
+    private record ExistingRequestId(UUID runId, boolean active) {
     }
 
     private ExecutionRecord findExecution(

@@ -30,7 +30,8 @@ public record ShardTask(
 
     public enum ShardTaskState {
         READY,
-        DONE
+        DONE,
+        FAILED
     }
 
     public static Builder builder() {

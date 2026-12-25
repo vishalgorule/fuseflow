@@ -1,0 +1,97 @@
+syntax = "proto3";
+
+package io.fuseflow.api.v1;
+
+option java_multiple_files = true;
+option java_package = "io.fuseflow.api.v1";
+
+import "google/protobuf/timestamp.proto";
+
+// Cluster operator calls. M2 covers the namespace operations.
+service OperatorService {
+  rpc RegisterNamespace(RegisterNamespaceRequest) returns (RegisterNamespaceResponse);
+  rpc DescribeNamespace(DescribeNamespaceRequest) returns (DescribeNamespaceResponse);
+  rpc ListNamespaces(ListNamespacesRequest) returns (ListNamespacesResponse);
+  rpc UpdateNamespace(UpdateNamespaceRequest) returns (UpdateNamespaceResponse);
+  rpc DeprecateNamespace(DeprecateNamespaceRequest) returns (DeprecateNamespaceResponse);
+  rpc DeleteNamespace(DeleteNamespaceRequest) returns (DeleteNamespaceResponse);
+}
+
+message Namespace {
+  string namespace_id = 1;
+  string name = 2;
+  string status = 3;
+  string description = 4;
+  string owner_email = 5;
+  int32 retention_days = 6;
+  int32 api_rate_limit_rps = 7;
+  int32 task_queue_rate_limit_ops = 8;
+  bool history_archival = 9;
+  bool visibility_archival = 10;
+  string archival_uri = 11;
+  int64 version = 12;
+  google.protobuf.Timestamp created_at = 13;
+  google.protobuf.Timestamp updated_at = 14;
+}
+
+message RegisterNamespaceRequest {
+  string name = 1;
+  optional string description = 2;
+  optional string owner_email = 3;
+  optional int32 retention_days = 4;
+  optional int32 api_rate_limit_rps = 5;
+  optional int32 task_queue_rate_limit_ops = 6;
+  optional bool history_archival = 7;
+  optional bool visibility_archival = 8;
+  optional string archival_uri = 9;
+}
+
+message RegisterNamespaceResponse {
+  Namespace namespace = 1;
+}
+
+message DescribeNamespaceRequest {
+  string name = 1;
+}
+
+message DescribeNamespaceResponse {
+  Namespace namespace = 1;
+}
+
+message ListNamespacesRequest {
+}
+
+message ListNamespacesResponse {
+  repeated Namespace namespaces = 1;
+}
+
+message UpdateNamespaceRequest {
+  string name = 1;
+  optional string description = 2;
+  optional string owner_email = 3;
+  optional int32 retention_days = 4;
+  optional int32 api_rate_limit_rps = 5;
+  optional int32 task_queue_rate_limit_ops = 6;
+  optional bool history_archival = 7;
+  optional bool visibility_archival = 8;
+  optional string archival_uri = 9;
+}
+
+message UpdateNamespaceResponse {
+  Namespace namespace = 1;
+}
+
+message DeprecateNamespaceRequest {
+  string name = 1;
+}
+
+message DeprecateNamespaceResponse {
+  Namespace namespace = 1;
+}
+
+message DeleteNamespaceRequest {
+  string name = 1;
+}
+
+message DeleteNamespaceResponse {
+}

@@ -36,8 +36,9 @@ public interface ExecutionStore {
     ExecutionLoad loadExecution(int shardId, UUID namespaceId, String workflowId, UUID runId);
 
     /**
-     * Atomically creates the run, current pointer, events, and shard tasks. Validates the shard range
-     * id, reuse policy, and conflict policy in the same transaction.
+     * Atomically creates the run, current pointer, events, shard tasks, and request ID record.
+     * Validates the shard range id, request ID deduplication, reuse policy, and conflict policy in
+     * the same transaction. An active request ID returns the existing run before conflict checks.
      */
     CreateExecutionResult createExecution(CreateExecutionRequest request);
 
@@ -74,6 +75,11 @@ public interface ExecutionStore {
      * Marks a task done when {@code retryAt} is null; otherwise makes it ready at that time.
      */
     void completeShardTask(int shardId, long taskId, Instant retryAt);
+
+    /**
+     * Marks a task failed so that it is no longer polled.
+     */
+    void failShardTask(int shardId, long taskId);
 
     /**
      * Retention deletion. With a non-null {@code upToEventId}, deletes history and snapshots up to

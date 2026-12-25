@@ -529,6 +529,104 @@ public abstract class AbstractStorageContractTest {
     }
 
     @Test
+    void createExecutionDeduplicatesRequestIdAtomically() {
+        ExecutionStore store = executionStore();
+        MetadataStore metadata = metadataStore();
+        int shardId = newShard();
+        UUID namespaceId = UUID.randomUUID();
+        ShardState state = claim(shardId, "owner");
+        long rangeId = state.rangeId();
+        String workflowId = "wf-request-id";
+        UUID run1 = UUID.randomUUID();
+        Instant expiresAt = now().plusSeconds(600);
+
+        CreateExecutionResult first =
+                store.createExecution(
+                        startRequest(shardId, rangeId, namespaceId, workflowId, run1)
+                                .requestId("req-1")
+                                .requestIdExpiresAt(expiresAt)
+                                .build());
+        assertEquals(CreateOutcome.CREATED, first.outcome());
+
+        // Duplicate request ID wins over the conflict policy and returns the recorded run.
+        CreateExecutionResult duplicate =
+                store.createExecution(
+                        startRequest(shardId, rangeId, namespaceId, workflowId, UUID.randomUUID())
+                                .requestId("req-1")
+                                .requestIdExpiresAt(expiresAt)
+                                .conflictPolicy(ConflictPolicy.FAIL)
+                                .build());
+        assertEquals(CreateOutcome.EXISTING, duplicate.outcome());
+        assertEquals(run1, duplicate.runId());
+        assertEquals(run1, metadata.getRequestIdRecord(namespaceId, workflowId, "req-1").runId());
+
+        // A failed conflict check must roll back the request ID insert.
+        assertThrows(
+                StoreException.AlreadyExists.class,
+                () ->
+                        store.createExecution(
+                                startRequest(shardId, rangeId, namespaceId, workflowId, UUID.randomUUID())
+                                        .requestId("req-2")
+                                        .requestIdExpiresAt(expiresAt)
+                                        .conflictPolicy(ConflictPolicy.FAIL)
+                                        .build()));
+        assertNull(metadata.getRequestIdRecord(namespaceId, workflowId, "req-2"));
+
+        // An expired record is replaced by a new run.
+        String expiredWorkflow = "wf-request-id-expired";
+        metadata.putRequestIdRecord(
+                new RequestIdRecord(
+                        namespaceId,
+                        expiredWorkflow,
+                        "req-expired",
+                        UUID.randomUUID(),
+                        now().minusSeconds(100),
+                        now().minusSeconds(1)));
+        UUID newRun = UUID.randomUUID();
+        CreateExecutionResult expired =
+                store.createExecution(
+                        startRequest(shardId, rangeId, namespaceId, expiredWorkflow, newRun)
+                                .requestId("req-expired")
+                                .requestIdExpiresAt(expiresAt)
+                                .build());
+        assertEquals(CreateOutcome.CREATED, expired.outcome());
+        assertEquals(
+                newRun,
+                metadata.getRequestIdRecord(namespaceId, expiredWorkflow, "req-expired").runId());
+    }
+
+    @Test
+    void failedShardTaskIsNotPolled() {
+        ExecutionStore store = executionStore();
+        int shardId = newShard();
+        UUID namespaceId = UUID.randomUUID();
+        UUID runId = UUID.randomUUID();
+        ShardTask task =
+                ShardTask.builder()
+                        .shardId(shardId)
+                        .kind(ShardTaskKind.TRANSFER)
+                        .type("Poison")
+                        .namespaceId(namespaceId)
+                        .workflowId("wf-failed-task")
+                        .runId(runId)
+                        .visibilityTime(now())
+                        .build();
+        List<ShardTask> appended = store.appendShardTasks(shardId, List.of(task));
+        List<ShardTask> polled =
+                store.pollShardTasks(
+                        shardId, java.util.Set.of(ShardTaskKind.TRANSFER), now(), 10);
+        assertEquals(1, polled.size());
+        store.failShardTask(shardId, appended.get(0).taskId());
+        assertTrue(
+                store.pollShardTasks(
+                                shardId,
+                                java.util.Set.of(ShardTaskKind.TRANSFER),
+                                now().plusSeconds(3600),
+                                10)
+                        .isEmpty());
+    }
+
+    @Test
     void updateConflictAndValidationAreAtomic() {
         ExecutionStore store = executionStore();
         int shardId = newShard();

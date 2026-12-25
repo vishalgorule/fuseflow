@@ -1,6 +1,21 @@
 spring:
   application:
     name: fuseflow-api
+  grpc:
+    server:
+      port: ${FUSEFLOW_GRPC_PORT:9090}
+  datasource:
+    url: ${FUSEFLOW_DB_URL:jdbc:postgresql://localhost:5432/fuseflow_metadata}
+    username: ${FUSEFLOW_DB_USER:fuseflow}
+    password: ${FUSEFLOW_DB_PASSWORD:fuseflow}
+
+fuseflow:
+  shard-count: ${FUSEFLOW_SHARD_COUNT:4096}
+  shards-per-group: ${FUSEFLOW_SHARDS_PER_GROUP:256}
+  migrate-on-start: ${FUSEFLOW_MIGRATE_ON_START:false}
+  history:
+    node-id: ${FUSEFLOW_HISTORY_NODE_ID:dev-history-1}
+    runtime-enabled: ${FUSEFLOW_HISTORY_RUNTIME_ENABLED:true}
 
 server:
   port: 8080

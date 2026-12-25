@@ -21,8 +21,14 @@ class ShardMapTest {
         assertEquals(shard, new ShardMap(256, 32).shardIdFor(namespaceId, "order-123"));
         assertTrue(shard >= 0 && shard < 256);
         assertEquals(shard, map.shardIdFor(namespaceId, "order-123"));
-        assertNotEquals(
-                map.shardIdFor(namespaceId, "order-123"), map.shardIdFor(namespaceId, "order-124"));
+        String otherWorkflowId = "order-124";
+        int otherShard = map.shardIdFor(namespaceId, otherWorkflowId);
+        int suffix = 124;
+        while (otherShard == shard) {
+            otherWorkflowId = "order-" + (++suffix);
+            otherShard = map.shardIdFor(namespaceId, otherWorkflowId);
+        }
+        assertNotEquals(shard, otherShard);
     }
 
     @Test

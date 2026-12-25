@@ -1,0 +1,119 @@
+syntax = "proto3";
+
+package io.fuseflow.api.v1;
+
+option java_multiple_files = true;
+option java_package = "io.fuseflow.api.v1";
+
+import "google/protobuf/timestamp.proto";
+
+// Workflow control calls. M2 covers start, describe, history, and terminate.
+service WorkflowService {
+  rpc StartWorkflowExecution(StartWorkflowExecutionRequest) returns (StartWorkflowExecutionResponse);
+  rpc DescribeWorkflowExecution(DescribeWorkflowExecutionRequest) returns (DescribeWorkflowExecutionResponse);
+  rpc GetWorkflowExecutionHistory(GetWorkflowExecutionHistoryRequest) returns (GetWorkflowExecutionHistoryResponse);
+  rpc TerminateWorkflowExecution(TerminateWorkflowExecutionRequest) returns (TerminateWorkflowExecutionResponse);
+}
+
+message WorkflowExecution {
+  string workflow_id = 1;
+  string run_id = 2;
+}
+
+message StartWorkflowExecutionRequest {
+  string namespace = 1;
+  string workflow_id = 2;
+  string workflow_type = 3;
+  string task_queue = 4;
+  bytes input = 5;
+  int64 workflow_execution_timeout_ms = 6;
+  int64 workflow_run_timeout_ms = 7;
+  int64 workflow_task_timeout_ms = 8;
+  string workflow_id_reuse_policy = 9;
+  string workflow_id_conflict_policy = 10;
+  string request_id = 11;
+  bytes memo = 12;
+  bytes search_attributes = 13;
+  string identity = 14;
+  string build_id = 15;
+}
+
+message StartWorkflowExecutionResponse {
+  string namespace = 1;
+  string workflow_id = 2;
+  string run_id = 3;
+  bool started = 4;
+}
+
+message DescribeWorkflowExecutionRequest {
+  string namespace = 1;
+  WorkflowExecution execution = 2;
+}
+
+message PendingWorkflowTask {
+  int64 scheduled_event_id = 1;
+  int64 started_event_id = 2;
+  int32 attempt = 3;
+  string task_queue = 4;
+  bool started = 5;
+}
+
+message PendingActivity {
+  string activity_id = 1;
+  string activity_type = 2;
+  string task_queue = 3;
+  int32 attempt = 4;
+  int64 scheduled_event_id = 5;
+  int64 started_event_id = 6;
+  bool started = 7;
+}
+
+message DescribeWorkflowExecutionResponse {
+  string namespace = 1;
+  string workflow_id = 2;
+  string run_id = 3;
+  string workflow_type = 4;
+  string task_queue = 5;
+  string status = 6;
+  google.protobuf.Timestamp start_time = 7;
+  google.protobuf.Timestamp close_time = 8;
+  int64 history_length = 9;
+  string build_id = 10;
+  bytes memo_json = 11;
+  bytes search_attributes_json = 12;
+  PendingWorkflowTask pending_workflow_task = 13;
+  repeated PendingActivity pending_activities = 14;
+}
+
+message GetWorkflowExecutionHistoryRequest {
+  string namespace = 1;
+  WorkflowExecution execution = 2;
+  int32 page_size = 3;
+  string next_page_token = 4;
+  int64 from_event_id = 5;
+  int32 max_bytes = 6;
+}
+
+message HistoryEvent {
+  int64 event_id = 1;
+  google.protobuf.Timestamp event_time = 2;
+  string event_type = 3;
+  bytes data = 4;
+}
+
+message GetWorkflowExecutionHistoryResponse {
+  repeated HistoryEvent events = 1;
+  string next_page_token = 2;
+}
+
+message TerminateWorkflowExecutionRequest {
+  string namespace = 1;
+  string workflow_id = 2;
+  string run_id = 3;
+  string reason = 4;
+  bytes details = 5;
+  string identity = 6;
+}
+
+message TerminateWorkflowExecutionResponse {
+}

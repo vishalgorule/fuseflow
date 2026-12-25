@@ -13,4 +13,11 @@
     <name>FuseFlow SDK</name>
     <description>Java SDK for workflows, activities, deterministic replay, and workers</description>
 
+    <dependencies>
+        <dependency>
+            <groupId>tools.jackson.core</groupId>
+            <artifactId>jackson-databind</artifactId>
+        </dependency>
+    </dependencies>
+
 </project>

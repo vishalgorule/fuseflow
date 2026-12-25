@@ -3,9 +3,15 @@
 Distributed workflow orchestration platform. The architecture plan is in
 [`docs/`](docs/README.md).
 
-This repo is at milestone **M1 — Storage SPI and Postgres reference backend**. The
-`fuseflow-persistence` module has the storage interfaces, models, and Postgres adapters.
-The service modules are still skeletons.
+M1 (storage SPI and Postgres reference backend) is complete. M2 (API service, history
+core, and workflow tasks) is in progress: `fuseflow-history` has the history core, shard
+ownership loop, shard task processor, start transition, workflow/activity task poll and
+respond, replication task records, and a durable task-store matching stub. `fuseflow-api`
+has REST endpoints and gRPC `OperatorService` namespace calls and `WorkflowService`
+start, describe, history, and terminate calls. `fuseflow-sdk` has the workflow
+annotations and deterministic replay core. Worker gRPC calls and worker loops are the
+next M3 slice. The `dev` profile wires API, history core, and the matching stub in one
+process.
 
 ## Requirements
 

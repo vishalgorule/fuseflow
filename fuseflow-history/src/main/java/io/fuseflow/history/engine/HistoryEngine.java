@@ -1,0 +1,161 @@
+package io.fuseflow.history.engine;
+
+import io.fuseflow.history.matching.MatchingStub;
+import io.fuseflow.history.model.PolledActivityTask;
+import io.fuseflow.history.model.PolledWorkflowTask;
+import io.fuseflow.history.model.StartWorkflowRequest;
+import io.fuseflow.history.model.StartWorkflowResult;
+import io.fuseflow.history.model.TaskQueueDescription;
+import io.fuseflow.history.model.WorkflowCommand;
+import io.fuseflow.history.model.WorkflowDescription;
+import io.fuseflow.history.model.WorkflowHistory;
+import io.fuseflow.persistence.spi.ExecutionStore;
+import io.fuseflow.persistence.spi.MetadataStore;
+import io.fuseflow.persistence.spi.ShardMap;
+import io.fuseflow.persistence.spi.VisibilityStore;
+import io.fuseflow.persistence.spi.model.TaskQueueMetadata;
+
+import java.time.Clock;
+import java.time.Duration;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
+
+/**
+ * Entry point for the history core. It wires the focused handlers and delegates each operation to
+ * them.
+ */
+public final class HistoryEngine {
+
+    public static final Duration DEFAULT_SHARD_LEASE_TTL = Duration.ofSeconds(20);
+
+    private final HistorySupport support;
+    private final WorkflowStarter workflowStarter;
+    private final WorkflowQueryHandler workflowQueries;
+    private final TerminateWorkflowHandler workflowTerminator;
+    private final WorkflowTaskHandler workflowTasks;
+    private final ActivityTaskHandler activityTasks;
+    private final ShardTaskProcessor shardTasks;
+
+    public HistoryEngine(
+            ExecutionStore executionStore,
+            MetadataStore metadataStore,
+            VisibilityStore visibilityStore,
+            MatchingStub matching,
+            ShardMap shardMap,
+            String nodeId,
+            Duration shardLeaseTtl,
+            Clock clock) {
+        Duration leaseTtl = shardLeaseTtl == null ? DEFAULT_SHARD_LEASE_TTL : shardLeaseTtl;
+        Clock effectiveClock = clock == null ? Clock.systemUTC() : clock;
+        ShardOwnership shards = new ShardOwnership(executionStore, nodeId, leaseTtl);
+        this.support =
+                new HistorySupport(
+                        executionStore,
+                        metadataStore,
+                        visibilityStore,
+                        matching,
+                        shardMap,
+                        shards,
+                        effectiveClock);
+        this.workflowStarter = new WorkflowStarter(metadataStore, support);
+        this.workflowQueries = new WorkflowQueryHandler(support);
+        this.workflowTerminator = new TerminateWorkflowHandler(support);
+        this.workflowTasks = new WorkflowTaskHandler(support);
+        this.activityTasks = new ActivityTaskHandler(support);
+        this.shardTasks = new ShardTaskProcessor(support);
+    }
+
+    public HistoryEngine(
+            ExecutionStore executionStore,
+            MetadataStore metadataStore,
+            VisibilityStore visibilityStore,
+            MatchingStub matching,
+            ShardMap shardMap,
+            String nodeId) {
+        this(
+                executionStore,
+                metadataStore,
+                visibilityStore,
+                matching,
+                shardMap,
+                nodeId,
+                DEFAULT_SHARD_LEASE_TTL,
+                Clock.systemUTC());
+    }
+
+    public StartWorkflowResult startWorkflow(StartWorkflowRequest request) {
+        return workflowStarter.start(request);
+    }
+
+    public WorkflowDescription describeWorkflow(UUID namespaceId, String workflowId, UUID runId) {
+        return workflowQueries.describe(namespaceId, workflowId, runId);
+    }
+
+    public WorkflowHistory getHistory(
+            UUID namespaceId, String workflowId, UUID runId, long fromEventId, int maxBytes) {
+        return workflowQueries.history(namespaceId, workflowId, runId, fromEventId, maxBytes);
+    }
+
+    public void terminateWorkflow(
+            UUID namespaceId, String workflowId, UUID runId, String reason, Object details, String identity) {
+        workflowTerminator.terminate(namespaceId, workflowId, runId, reason, details, identity);
+    }
+
+    public Optional<PolledWorkflowTask> pollWorkflowTask(
+            UUID namespaceId, String taskQueue, String identity, Duration timeout) {
+        return workflowTasks.poll(namespaceId, taskQueue, identity, timeout);
+    }
+
+    public void respondWorkflowTaskCompleted(
+            String taskToken, List<WorkflowCommand> commands, String identity) {
+        workflowTasks.respondCompleted(taskToken, commands, identity);
+    }
+
+    public void respondWorkflowTaskFailed(
+            String taskToken, String cause, Object failure, String identity) {
+        workflowTasks.respondFailed(taskToken, cause, failure, identity);
+    }
+
+    public Optional<PolledActivityTask> pollActivityTask(
+            UUID namespaceId, String taskQueue, String identity, Duration timeout) {
+        return activityTasks.poll(namespaceId, taskQueue, identity, timeout);
+    }
+
+    public void respondActivityTaskCompleted(String taskToken, Object result) {
+        activityTasks.respondCompleted(taskToken, result);
+    }
+
+    public void respondActivityTaskFailed(String taskToken, Object failure, String identity) {
+        activityTasks.respondFailed(taskToken, failure, identity);
+    }
+
+    public void processShardTasksOnce() {
+        shardTasks.processAll();
+    }
+
+    public int processShard(int shardId) {
+        return shardTasks.process(shardId);
+    }
+
+    public void renewOwnedShards() {
+        support.shards().renewOwned();
+    }
+
+    public Map<Integer, Long> ownedShards() {
+        return support.shards().ownedShards();
+    }
+
+    public String nodeId() {
+        return support.shards().nodeId();
+    }
+
+    public TaskQueueDescription describeTaskQueue(UUID namespaceId, String queueName) {
+        return support.matching().describe(namespaceId, queueName);
+    }
+
+    public List<TaskQueueMetadata> listTaskQueues(UUID namespaceId) {
+        return support.metadataStore().listTaskQueues(namespaceId);
+    }
+}

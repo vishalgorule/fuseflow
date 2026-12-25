@@ -18,6 +18,7 @@ public record CreateExecutionRequest(
         String taskQueue,
         Instant startTime,
         String requestId,
+        Instant requestIdExpiresAt,
         Integer retentionDays,
         String memoJson,
         String searchAttributesJson,
@@ -55,6 +56,7 @@ public record CreateExecutionRequest(
         private String taskQueue;
         private Instant startTime = Instant.now();
         private String requestId;
+        private Instant requestIdExpiresAt;
         private Integer retentionDays;
         private String memoJson;
         private String searchAttributesJson;
@@ -108,6 +110,11 @@ public record CreateExecutionRequest(
 
         public Builder requestId(String value) {
             this.requestId = value;
+            return this;
+        }
+
+        public Builder requestIdExpiresAt(Instant value) {
+            this.requestIdExpiresAt = value;
             return this;
         }
 
@@ -172,6 +179,7 @@ public record CreateExecutionRequest(
                     taskQueue,
                     startTime,
                     requestId,
+                    requestIdExpiresAt,
                     retentionDays,
                     memoJson,
                     searchAttributesJson,
