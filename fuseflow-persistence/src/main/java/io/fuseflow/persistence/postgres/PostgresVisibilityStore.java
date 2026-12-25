@@ -2,9 +2,15 @@ package io.fuseflow.persistence.postgres;
 
 import io.fuseflow.persistence.spi.StoreException;
 import io.fuseflow.persistence.spi.VisibilityStore;
-import io.fuseflow.persistence.spi.model.*;
+import io.fuseflow.persistence.spi.model.AttributeValue;
+import io.fuseflow.persistence.spi.model.OrderBy;
+import io.fuseflow.persistence.spi.model.SearchAttribute;
+import io.fuseflow.persistence.spi.model.VisibilityPage;
+import io.fuseflow.persistence.spi.model.VisibilityQuery;
 import io.fuseflow.persistence.spi.model.VisibilityQuery.AttributeOp;
 import io.fuseflow.persistence.spi.model.VisibilityQuery.AttributePredicate;
+import io.fuseflow.persistence.spi.model.VisibilityRecord;
+import io.fuseflow.persistence.spi.model.WorkflowStatus;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -16,9 +22,16 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Types;
 import java.time.Instant;
-import java.util.*;
+import java.util.ArrayList;
+import java.util.Base64;
+import java.util.Collections;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
 
-import static io.fuseflow.persistence.postgres.PostgresSupport.*;
+import static io.fuseflow.persistence.postgres.PostgresSupport.instant;
+import static io.fuseflow.persistence.postgres.PostgresSupport.ts;
+import static io.fuseflow.persistence.postgres.PostgresSupport.uuid;
 
 /**
  * Postgres implementation of {@link VisibilityStore}.

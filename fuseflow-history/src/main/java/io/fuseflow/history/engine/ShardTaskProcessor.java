@@ -28,7 +28,6 @@ final class ShardTaskProcessor {
 
     private static final Logger log = LoggerFactory.getLogger(ShardTaskProcessor.class);
     private static final int SHARD_TASK_BATCH_SIZE = 20;
-    private static final int MAX_ATTEMPTS = 5;
     private static final long MAX_RETRY_DELAY_SECONDS = 60;
 
     private final HistorySupport support;
@@ -80,7 +79,7 @@ final class ShardTaskProcessor {
             support.shards().release(task.shardId());
             return false;
         } catch (RuntimeException e) {
-            if (isPermanentFailure(e) || task.attempt() >= MAX_ATTEMPTS) {
+            if (isPermanentFailure(e)) {
                 log.error(
                         "Shard task failed permanently: shard={} taskId={} type={} attempt={}",
                         task.shardId(),
@@ -101,6 +100,7 @@ final class ShardTaskProcessor {
             }
             long delaySeconds =
                     Math.min(MAX_RETRY_DELAY_SECONDS, 1L << Math.min(task.attempt(), 6));
+            // Transient shard task failures retry until accepted, with capped backoff.
             log.warn(
                     "Shard task failed, will retry: shard={} taskId={} type={} attempt={} retryInSeconds={}",
                     task.shardId(),

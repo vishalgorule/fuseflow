@@ -15,7 +15,11 @@ final class WorkflowCommands {
     static final Set<String> TERMINAL =
             Set.of(COMPLETE_WORKFLOW_EXECUTION, FAIL_WORKFLOW_EXECUTION, CANCEL_WORKFLOW_EXECUTION);
     static final Set<String> KNOWN =
-            Set.of(SCHEDULE_ACTIVITY_TASK, COMPLETE_WORKFLOW_EXECUTION, FAIL_WORKFLOW_EXECUTION, CANCEL_WORKFLOW_EXECUTION);
+            Set.of(
+                    SCHEDULE_ACTIVITY_TASK,
+                    COMPLETE_WORKFLOW_EXECUTION,
+                    FAIL_WORKFLOW_EXECUTION,
+                    CANCEL_WORKFLOW_EXECUTION);
 
     private WorkflowCommands() {
     }

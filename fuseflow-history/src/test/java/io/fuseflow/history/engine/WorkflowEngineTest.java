@@ -2,6 +2,7 @@ package io.fuseflow.history.engine;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -11,7 +12,9 @@ import io.fuseflow.history.model.StartWorkflowRequest;
 import io.fuseflow.history.model.StartWorkflowResult;
 import io.fuseflow.history.json.Json;
 import io.fuseflow.history.model.WorkflowCommand;
+import io.fuseflow.persistence.spi.model.CreateExecutionRequest.ConflictPolicy;
 import io.fuseflow.persistence.spi.model.ExecutionLoad;
+import io.fuseflow.persistence.spi.model.HistoryEvent;
 import io.fuseflow.persistence.spi.model.ShardTask;
 import io.fuseflow.persistence.spi.model.ShardTask.ShardTaskKind;
 import io.fuseflow.persistence.spi.model.WorkflowStatus;
@@ -155,6 +158,58 @@ class WorkflowEngineTest {
         assertNotNull(open);
         assertTrue(open.started());
         assertEquals(harness.clock.instant(), open.startedTime());
+    }
+
+    @Test
+    void terminateExistingConflictClosesCurrentRunWithCloseEventAndTasks() {
+        EngineHarness harness = new EngineHarness();
+        StartWorkflowResult first = harness.start("wf-conflict", "orders");
+        harness.processShardTasks();
+
+        StartWorkflowResult second =
+                harness.start(
+                        StartWorkflowRequest.builder()
+                                .namespaceId(harness.namespaceId)
+                                .workflowId("wf-conflict")
+                                .workflowType("TestWorkflow")
+                                .taskQueue("orders")
+                                .conflictPolicy(ConflictPolicy.TERMINATE_EXISTING)
+                                .identity("starter")
+                                .build());
+
+        assertTrue(first.started());
+        assertTrue(second.started());
+        assertNotEquals(first.runId(), second.runId());
+        int shardId = harness.shardIdFor("wf-conflict");
+        assertEquals(
+                second.runId(),
+                harness.executionStore
+                        .getCurrentExecution(shardId, harness.namespaceId, "wf-conflict")
+                        .runId());
+        ExecutionLoad oldRun =
+                harness.executionStore.loadExecution(
+                        shardId, harness.namespaceId, "wf-conflict", first.runId());
+        assertEquals(WorkflowStatus.TERMINATED, oldRun.execution().status());
+        assertEquals(4L, oldRun.execution().nextEventId());
+        List<HistoryEvent> history =
+                harness.executionStore.getHistory(
+                        shardId, harness.namespaceId, "wf-conflict", first.runId(), 1, 10, 10_000);
+        assertEquals(3, history.size());
+        assertEquals(EventTypes.WORKFLOW_EXECUTION_TERMINATED, history.get(2).eventType());
+        assertTrue(
+                harness.executionStore.tasks().stream()
+                        .anyMatch(
+                                task ->
+                                        task.runId().equals(first.runId())
+                                                && task.kind() == ShardTaskKind.VISIBILITY
+                                                && task.dedupeKey() != null
+                                                && task.dedupeKey().contains(":close:")));
+        assertTrue(
+                harness.executionStore.tasks().stream()
+                        .anyMatch(
+                                task ->
+                                        task.runId().equals(first.runId())
+                                                && task.kind() == ShardTaskKind.REPLICATION));
     }
 
     private static WorkflowCommand scheduleActivity(String activityId) {

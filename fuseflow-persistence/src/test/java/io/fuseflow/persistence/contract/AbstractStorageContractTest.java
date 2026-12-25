@@ -7,13 +7,19 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import io.fuseflow.persistence.routing.ClusterBootstrap;
 import io.fuseflow.persistence.spi.ArchivalStore;
 import io.fuseflow.persistence.spi.ExecutionStore;
 import io.fuseflow.persistence.spi.MetadataStore;
 import io.fuseflow.persistence.spi.NoopArchivalStore;
+import io.fuseflow.persistence.spi.ShardMap;
+import io.fuseflow.persistence.spi.ShardRing;
 import io.fuseflow.persistence.spi.StoreException;
 import io.fuseflow.persistence.spi.TaskStore;
 import io.fuseflow.persistence.spi.VisibilityStore;
+import io.fuseflow.persistence.spi.model.ClusterMetadata;
+import io.fuseflow.persistence.spi.model.ShardGroup;
+import io.fuseflow.persistence.spi.model.ShardPlacement;
 import io.fuseflow.persistence.spi.model.AttributeValue;
 import io.fuseflow.persistence.spi.model.BacklogStats;
 import io.fuseflow.persistence.spi.model.CreateExecutionRequest;
@@ -26,6 +32,7 @@ import io.fuseflow.persistence.spi.model.ExecutionLoad;
 import io.fuseflow.persistence.spi.model.ExecutionSnapshot;
 import io.fuseflow.persistence.spi.model.ExecutionUpdateRequest;
 import io.fuseflow.persistence.spi.model.ExecutionUpdateResult;
+import io.fuseflow.persistence.spi.model.ExistingRunTermination;
 import io.fuseflow.persistence.spi.model.HistoryEvent;
 import io.fuseflow.persistence.spi.model.MatchingTask;
 import io.fuseflow.persistence.spi.model.MatchingTask.MatchingTaskKind;
@@ -265,31 +272,84 @@ public abstract class AbstractStorageContractTest {
     }
 
     @Test
-    void requestIdRecordsHonorTtl() {
+    void requestIdRecordsKeepFirstValueWithoutTtl() {
         MetadataStore store = metadataStore();
         UUID namespaceId = UUID.randomUUID();
         UUID runId = UUID.randomUUID();
-        RequestIdRecord valid =
-                new RequestIdRecord(namespaceId, "wf-1", "req-1", runId, now(), now().plusSeconds(600));
-        store.putRequestIdRecord(valid);
+        RequestIdRecord record = new RequestIdRecord(namespaceId, "wf-1", "req-1", runId, now());
+        store.putRequestIdRecord(record);
         RequestIdRecord fetched = store.getRequestIdRecord(namespaceId, "wf-1", "req-1");
         assertNotNull(fetched);
         assertEquals(runId, fetched.runId());
+        assertEquals(record.createdAt().toEpochMilli(), fetched.createdAt().toEpochMilli());
 
-        // Second put with a different run id keeps the first record.
+        // Second put with a different run id keeps the first record. Records have no TTL.
         store.putRequestIdRecord(
-                new RequestIdRecord(
-                        namespaceId, "wf-1", "req-1", UUID.randomUUID(), now(), now().plusSeconds(600)));
+                new RequestIdRecord(namespaceId, "wf-1", "req-1", UUID.randomUUID(), now()));
         assertEquals(runId, store.getRequestIdRecord(namespaceId, "wf-1", "req-1").runId());
-
-        RequestIdRecord expired =
-                new RequestIdRecord(
-                        namespaceId, "wf-1", "req-expired", runId, now(), now().minusSeconds(1));
-        store.putRequestIdRecord(expired);
-        assertNull(store.getRequestIdRecord(namespaceId, "wf-1", "req-expired"));
+        assertNull(store.getRequestIdRecord(namespaceId, "wf-1", "req-missing"));
     }
 
     // -------------------------------------------------------------- Execution
+
+    @Test
+    void clusterTopologyCreationAndPlacementReads() {
+        MetadataStore store = metadataStore();
+        assertNull(store.getClusterMetadata());
+        Instant createdAt = now();
+        ShardGroup group =
+                new ShardGroup(
+                        "exec-1",
+                        "local",
+                        ShardRing.DEFAULT_WEIGHT,
+                        ShardGroup.Status.ACTIVE,
+                        createdAt);
+        int shardCount = new ShardMap(256).shardCount();
+        ClusterMetadata created =
+                ClusterBootstrap.ensureInitialized(store, shardCount, List.of(group), createdAt);
+        assertNotNull(created.clusterId());
+        assertEquals(256, created.shardCount());
+        assertEquals(1L, created.ringVersion());
+        assertEquals("4", created.schemaVersion());
+
+        // A second call keeps the existing cluster and does not add another group.
+        ClusterMetadata again =
+                ClusterBootstrap.ensureInitialized(
+                        store,
+                        shardCount,
+                        List.of(
+                                new ShardGroup(
+                                        "exec-2",
+                                        "other",
+                                        ShardRing.DEFAULT_WEIGHT,
+                                        ShardGroup.Status.ACTIVE,
+                                        createdAt.plusSeconds(1))),
+                        createdAt.plusSeconds(1));
+        assertEquals(created.clusterId(), again.clusterId());
+        assertEquals(1L, again.ringVersion());
+        assertEquals(created.clusterId(), store.getClusterMetadata().clusterId());
+
+        List<ShardGroup> groups = store.listShardGroups();
+        assertEquals(1, groups.size());
+        assertEquals("exec-1", groups.get(0).groupId());
+        assertEquals(ShardRing.DEFAULT_WEIGHT, groups.get(0).weight());
+        assertEquals(ShardGroup.Status.ACTIVE, groups.get(0).status());
+
+        List<ShardPlacement> placements = store.listShardPlacements();
+        assertEquals(256, placements.size());
+        assertTrue(
+                placements.stream()
+                        .allMatch(
+                                placement ->
+                                        "exec-1".equals(placement.groupId())
+                                                && placement.status() == ShardPlacement.Status.ACTIVE
+                                                && placement.version() == 1L));
+        ShardPlacement single = store.getShardPlacement(42);
+        assertNotNull(single);
+        assertEquals(42, single.shardId());
+        assertEquals("exec-1", single.groupId());
+        assertNull(store.getShardPlacement(1000));
+    }
 
     @Test
     void shardClaimRenewAndRelease() {
@@ -457,17 +517,55 @@ public abstract class AbstractStorageContractTest {
         assertEquals(CreateOutcome.EXISTING, existing.outcome());
         assertEquals(run1, existing.runId());
 
+        ExecutionLoad run1Load = store.loadExecution(shardId, namespaceId, "wf-policy", run1);
+        assertEquals(2L, run1Load.execution().nextEventId());
+        HistoryEvent terminateEvent =
+                new HistoryEvent(
+                        2,
+                        now(),
+                        "WorkflowExecutionTerminated",
+                        "{\"reason\":\"conflict\"}");
+        ShardTask closeVisibilityTask =
+                ShardTask.builder()
+                        .shardId(shardId)
+                        .kind(ShardTaskKind.VISIBILITY)
+                        .type("VisibilityUpsert")
+                        .namespaceId(namespaceId)
+                        .workflowId("wf-policy")
+                        .runId(run1)
+                        .visibilityTime(now())
+                        .payloadJson("{}")
+                        .createdAt(now())
+                        .dedupeKey("vis:" + run1 + ":close:2")
+                        .build();
+        ExistingRunTermination termination =
+                new ExistingRunTermination(
+                        run1,
+                        run1Load.execution().nextEventId(),
+                        run1Load.execution().dbRecordVersion(),
+                        terminateEvent,
+                        new ExecutionSnapshot(2, "{}", now()),
+                        List.of(closeVisibilityTask));
         UUID run2 = UUID.randomUUID();
         CreateExecutionResult terminated =
                 store.createExecution(
                         startRequest(shardId, rangeId, namespaceId, "wf-policy", run2)
                                 .conflictPolicy(ConflictPolicy.TERMINATE_EXISTING)
+                                .terminateExisting(termination)
                                 .build());
         assertEquals(CreateOutcome.CREATED, terminated.outcome());
         assertEquals(run2, store.getCurrentExecution(shardId, namespaceId, "wf-policy").runId());
-        assertEquals(
-                WorkflowStatus.TERMINATED,
-                store.loadExecution(shardId, namespaceId, "wf-policy", run1).execution().status());
+        ExecutionLoad closedRun1 = store.loadExecution(shardId, namespaceId, "wf-policy", run1);
+        assertEquals(WorkflowStatus.TERMINATED, closedRun1.execution().status());
+        assertEquals(3L, closedRun1.execution().nextEventId());
+        assertNotNull(closedRun1.snapshot());
+        List<HistoryEvent> run1History =
+                store.getHistory(shardId, namespaceId, "wf-policy", run1, 1, 10, 100_000);
+        assertEquals(2, run1History.size());
+        assertEquals("WorkflowExecutionTerminated", run1History.get(1).eventType());
+        List<ShardTask> closeTasks =
+                store.pollShardTasks(shardId, java.util.Set.of(ShardTaskKind.VISIBILITY), now(), 10);
+        assertTrue(closeTasks.stream().anyMatch(task -> run1.equals(task.runId())));
 
         // Close run2 as FAILED.
         store.updateExecution(
@@ -538,13 +636,11 @@ public abstract class AbstractStorageContractTest {
         long rangeId = state.rangeId();
         String workflowId = "wf-request-id";
         UUID run1 = UUID.randomUUID();
-        Instant expiresAt = now().plusSeconds(600);
 
         CreateExecutionResult first =
                 store.createExecution(
                         startRequest(shardId, rangeId, namespaceId, workflowId, run1)
                                 .requestId("req-1")
-                                .requestIdExpiresAt(expiresAt)
                                 .build());
         assertEquals(CreateOutcome.CREATED, first.outcome());
 
@@ -553,7 +649,6 @@ public abstract class AbstractStorageContractTest {
                 store.createExecution(
                         startRequest(shardId, rangeId, namespaceId, workflowId, UUID.randomUUID())
                                 .requestId("req-1")
-                                .requestIdExpiresAt(expiresAt)
                                 .conflictPolicy(ConflictPolicy.FAIL)
                                 .build());
         assertEquals(CreateOutcome.EXISTING, duplicate.outcome());
@@ -567,32 +662,29 @@ public abstract class AbstractStorageContractTest {
                         store.createExecution(
                                 startRequest(shardId, rangeId, namespaceId, workflowId, UUID.randomUUID())
                                         .requestId("req-2")
-                                        .requestIdExpiresAt(expiresAt)
                                         .conflictPolicy(ConflictPolicy.FAIL)
                                         .build()));
         assertNull(metadata.getRequestIdRecord(namespaceId, workflowId, "req-2"));
 
-        // An expired record is replaced by a new run.
-        String expiredWorkflow = "wf-request-id-expired";
+        // A record whose run no longer exists is replaced by a new run.
+        String orphanWorkflow = "wf-request-id-orphan";
         metadata.putRequestIdRecord(
                 new RequestIdRecord(
                         namespaceId,
-                        expiredWorkflow,
-                        "req-expired",
+                        orphanWorkflow,
+                        "req-orphan",
                         UUID.randomUUID(),
-                        now().minusSeconds(100),
-                        now().minusSeconds(1)));
+                        now().minusSeconds(100)));
         UUID newRun = UUID.randomUUID();
-        CreateExecutionResult expired =
+        CreateExecutionResult orphan =
                 store.createExecution(
-                        startRequest(shardId, rangeId, namespaceId, expiredWorkflow, newRun)
-                                .requestId("req-expired")
-                                .requestIdExpiresAt(expiresAt)
+                        startRequest(shardId, rangeId, namespaceId, orphanWorkflow, newRun)
+                                .requestId("req-orphan")
                                 .build());
-        assertEquals(CreateOutcome.CREATED, expired.outcome());
+        assertEquals(CreateOutcome.CREATED, orphan.outcome());
         assertEquals(
                 newRun,
-                metadata.getRequestIdRecord(namespaceId, expiredWorkflow, "req-expired").runId());
+                metadata.getRequestIdRecord(namespaceId, orphanWorkflow, "req-orphan").runId());
     }
 
     @Test

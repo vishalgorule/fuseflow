@@ -71,6 +71,6 @@ class PostgresStorageContractTest extends AbstractStorageContractTest {
     @Test
     void schemaReadinessMatchesMigration() {
         assertTrue(SchemaReadiness.isReady(dataSource));
-        assertEquals("2", SchemaReadiness.EXPECTED_SCHEMA_VERSION);
+        assertEquals("4", SchemaReadiness.EXPECTED_SCHEMA_VERSION);
     }
 }

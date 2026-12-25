@@ -16,7 +16,7 @@ final class EngineHarness {
     final FakeExecutionStore executionStore = new FakeExecutionStore();
     final FakeMetadataStore metadataStore = new FakeMetadataStore();
     final FakeMatchingStub matching = new FakeMatchingStub();
-    final ShardMap shardMap = new ShardMap(256, 256);
+    final ShardMap shardMap = new ShardMap(256);
     final HistoryEngine engine;
 
     EngineHarness() {

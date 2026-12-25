@@ -20,7 +20,9 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 
-import static io.fuseflow.persistence.postgres.PostgresSupport.*;
+import static io.fuseflow.persistence.postgres.PostgresSupport.instant;
+import static io.fuseflow.persistence.postgres.PostgresSupport.ts;
+import static io.fuseflow.persistence.postgres.PostgresSupport.uuid;
 
 /**
  * Postgres implementation of {@link TaskStore}.

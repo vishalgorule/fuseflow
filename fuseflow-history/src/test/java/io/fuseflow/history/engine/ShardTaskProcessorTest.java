@@ -1,6 +1,7 @@
 package io.fuseflow.history.engine;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.fuseflow.history.json.Json;
 import io.fuseflow.persistence.spi.model.ShardTask;
@@ -43,7 +44,7 @@ class ShardTaskProcessorTest {
     }
 
     @Test
-    void transientFailureRetriesUntilAttemptCapThenFails() {
+    void transientFailureRetriesUntilAcceptedWithCappedBackoff() {
         EngineHarness harness = new EngineHarness();
         harness.matching.failEnqueue(true);
         int shardId = 8;
@@ -75,15 +76,19 @@ class ShardTaskProcessorTest {
         harness.engine.processShard(shardId);
         assertEquals(1, harness.executionStore.getTask(shardId, taskId).attempt());
 
-        for (int i = 0;
-             i < 10 && harness.executionStore.getTask(shardId, taskId).state() != ShardTaskState.FAILED;
-             i++) {
-            harness.clock.advance(Duration.ofMinutes(2));
+        for (int i = 0; i < 10; i++) {
+            harness.clock.advance(Duration.ofSeconds(61));
             harness.engine.processShard(shardId);
         }
 
-        ShardTask failed = harness.executionStore.getTask(shardId, taskId);
-        assertEquals(ShardTaskState.FAILED, failed.state());
-        assertEquals(5, failed.attempt());
+        ShardTask retried = harness.executionStore.getTask(shardId, taskId);
+        assertEquals(ShardTaskState.READY, retried.state());
+        assertTrue(retried.attempt() >= 6);
+
+        // Once the dependency recovers, the next retry succeeds and completes the task.
+        harness.matching.failEnqueue(false);
+        harness.clock.advance(Duration.ofSeconds(61));
+        harness.engine.processShard(shardId);
+        assertEquals(ShardTaskState.DONE, harness.executionStore.getTask(shardId, taskId).state());
     }
 }

@@ -1,9 +1,12 @@
 package io.fuseflow.persistence.spi;
 
+import io.fuseflow.persistence.spi.model.ClusterMetadata;
 import io.fuseflow.persistence.spi.model.Namespace;
 import io.fuseflow.persistence.spi.model.RequestIdRecord;
 import io.fuseflow.persistence.spi.model.SearchAttribute;
 import io.fuseflow.persistence.spi.model.ServiceNode;
+import io.fuseflow.persistence.spi.model.ShardGroup;
+import io.fuseflow.persistence.spi.model.ShardPlacement;
 import io.fuseflow.persistence.spi.model.TaskQueueMetadata;
 
 import java.time.Instant;
@@ -56,7 +59,8 @@ public interface MetadataStore {
     List<TaskQueueMetadata> listTaskQueues(UUID namespaceId);
 
     /**
-     * Returns the record only if it exists and has not expired.
+     * Returns the request ID record, or null when it does not exist. Records have no TTL and live
+     * until the run is deleted at retention.
      */
     RequestIdRecord getRequestIdRecord(UUID namespaceId, String workflowId, String requestId);
 
@@ -64,4 +68,23 @@ public interface MetadataStore {
      * Inserts the record if absent. Idempotent: an existing record is kept.
      */
     void putRequestIdRecord(RequestIdRecord record);
+
+    /**
+     * Returns the cluster shard topology metadata, or null when the cluster is not initialized yet.
+     */
+    ClusterMetadata getClusterMetadata();
+
+    /**
+     * Creates the cluster metadata, initial shard groups, and shard placement rows in one
+     * transaction when no cluster metadata exists yet. Idempotent: an existing cluster is returned
+     * unchanged.
+     */
+    ClusterMetadata createClusterIfAbsent(
+            ClusterMetadata metadata, List<ShardGroup> groups, List<ShardPlacement> placements);
+
+    List<ShardGroup> listShardGroups();
+
+    List<ShardPlacement> listShardPlacements();
+
+    ShardPlacement getShardPlacement(int shardId);
 }

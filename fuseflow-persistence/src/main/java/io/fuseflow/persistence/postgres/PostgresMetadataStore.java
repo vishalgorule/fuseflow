@@ -2,9 +2,16 @@ package io.fuseflow.persistence.postgres;
 
 import io.fuseflow.persistence.spi.MetadataStore;
 import io.fuseflow.persistence.spi.StoreException;
-import io.fuseflow.persistence.spi.model.*;
+import io.fuseflow.persistence.spi.model.ClusterMetadata;
+import io.fuseflow.persistence.spi.model.Namespace;
+import io.fuseflow.persistence.spi.model.RequestIdRecord;
+import io.fuseflow.persistence.spi.model.SearchAttribute;
 import io.fuseflow.persistence.spi.model.SearchAttribute.SearchAttributeType;
+import io.fuseflow.persistence.spi.model.ServiceNode;
 import io.fuseflow.persistence.spi.model.ServiceNode.NodeRole;
+import io.fuseflow.persistence.spi.model.ShardGroup;
+import io.fuseflow.persistence.spi.model.ShardPlacement;
+import io.fuseflow.persistence.spi.model.TaskQueueMetadata;
 import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -17,7 +24,9 @@ import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 
-import static io.fuseflow.persistence.postgres.PostgresSupport.*;
+import static io.fuseflow.persistence.postgres.PostgresSupport.instant;
+import static io.fuseflow.persistence.postgres.PostgresSupport.ts;
+import static io.fuseflow.persistence.postgres.PostgresSupport.uuid;
 
 /**
  * Postgres implementation of {@link MetadataStore}.
@@ -391,9 +400,10 @@ public final class PostgresMetadataStore implements MetadataStore {
                         jdbc.sql(
                                         "SELECT * FROM "
                                                 + schema
-                                                + ".request_id_records WHERE namespace_id = :namespaceId"
-                                                + " AND workflow_id = :workflowId AND request_id = :requestId"
-                                                + " AND expires_at > now()")
+                                                + ".request_id_records"
+                                                + " WHERE namespace_id = :namespaceId"
+                                                + " AND workflow_id = :workflowId"
+                                                + " AND request_id = :requestId")
                                 .param("namespaceId", namespaceId)
                                 .param("workflowId", workflowId)
                                 .param("requestId", requestId)
@@ -404,8 +414,7 @@ public final class PostgresMetadataStore implements MetadataStore {
                                                         rs.getString("workflow_id"),
                                                         rs.getString("request_id"),
                                                         uuid(rs, "run_id"),
-                                                        instant(rs, "created_at"),
-                                                        instant(rs, "expires_at")))
+                                                        instant(rs, "created_at")))
                                 .optional()
                                 .orElse(null));
     }
@@ -418,9 +427,8 @@ public final class PostgresMetadataStore implements MetadataStore {
                             "INSERT INTO "
                                     + schema
                                     + ".request_id_records (namespace_id, workflow_id, request_id, run_id,"
-                                    + " created_at, expires_at)"
-                                    + " VALUES (:namespaceId, :workflowId, :requestId, :runId, :createdAt,"
-                                    + " :expiresAt)"
+                                    + " created_at)"
+                                    + " VALUES (:namespaceId, :workflowId, :requestId, :runId, :createdAt)"
                                     + " ON CONFLICT (namespace_id, workflow_id, request_id) DO NOTHING";
                     jdbc.sql(sql)
                             .param("namespaceId", record.namespaceId())
@@ -428,10 +436,162 @@ public final class PostgresMetadataStore implements MetadataStore {
                             .param("requestId", record.requestId())
                             .param("runId", record.runId())
                             .param("createdAt", ts(record.createdAt()))
-                            .param("expiresAt", ts(record.expiresAt()))
                             .update();
                     return null;
                 });
+    }
+
+    @Override
+    public ClusterMetadata getClusterMetadata() {
+        return tx.execute(
+                status ->
+                        jdbc.sql("SELECT * FROM " + schema + ".cluster_metadata LIMIT 1")
+                                .query((rs, rowNum) -> mapClusterMetadata(rs))
+                                .optional()
+                                .orElse(null));
+    }
+
+    @Override
+    public ClusterMetadata createClusterIfAbsent(
+            ClusterMetadata metadata, List<ShardGroup> groups, List<ShardPlacement> placements) {
+        return tx.execute(
+                status -> {
+                    jdbc.sql("SELECT pg_advisory_xact_lock(hashtext('fuseflow.cluster_metadata'))")
+                            .query((rs, rowNum) -> 1)
+                            .single();
+                    ClusterMetadata existing =
+                            jdbc.sql("SELECT * FROM " + schema + ".cluster_metadata LIMIT 1")
+                                    .query((rs, rowNum) -> mapClusterMetadata(rs))
+                                    .optional()
+                                    .orElse(null);
+                    if (existing != null) {
+                        return existing;
+                    }
+                    jdbc.sql(
+                                    "INSERT INTO "
+                                            + schema
+                                            + ".cluster_metadata (cluster_id, shard_count, ring_version,"
+                                            + " created_at, schema_version)"
+                                            + " VALUES (:clusterId, :shardCount, :ringVersion, :createdAt,"
+                                            + " :schemaVersion)")
+                            .param("clusterId", metadata.clusterId())
+                            .param("shardCount", metadata.shardCount())
+                            .param("ringVersion", metadata.ringVersion())
+                            .param("createdAt", ts(metadata.createdAt()))
+                            .param("schemaVersion", metadata.schemaVersion())
+                            .update();
+                    String insertGroup =
+                            "INSERT INTO "
+                                    + schema
+                                    + ".shard_groups (group_id, endpoint, weight, status, added_at)"
+                                    + " VALUES (:groupId, :endpoint, :weight, :status, :addedAt)";
+                    for (ShardGroup group : groups) {
+                        jdbc.sql(insertGroup)
+                                .param("groupId", group.groupId())
+                                .param("endpoint", group.endpoint())
+                                .param("weight", group.weight())
+                                .param("status", group.status().name())
+                                .param("addedAt", ts(group.addedAt()))
+                                .update();
+                    }
+                    if (!placements.isEmpty()) {
+                        String insertPlacement =
+                                "INSERT INTO "
+                                        + schema
+                                        + ".shard_placement (shard_id, group_id, status, version,"
+                                        + " updated_at)"
+                                        + " VALUES (:shardId, :groupId, :status, :version, :updatedAt)";
+                        JdbcClient.BatchSpec batch = jdbc.sql(insertPlacement).batch();
+                        for (ShardPlacement placement : placements) {
+                            batch.entry(
+                                    entry ->
+                                            entry.param("shardId", placement.shardId())
+                                                    .param("groupId", placement.groupId())
+                                                    .param("status", placement.status().name())
+                                                    .param("version", placement.version())
+                                                    .param("updatedAt", ts(placement.updatedAt())));
+                        }
+                        batch.update();
+                    }
+                    return mapClusterMetadataFrom(metadata);
+                });
+    }
+
+    @Override
+    public List<ShardGroup> listShardGroups() {
+        return tx.execute(
+                status ->
+                        jdbc.sql("SELECT * FROM " + schema + ".shard_groups ORDER BY group_id")
+                                .query((rs, rowNum) -> mapShardGroup(rs))
+                                .list());
+    }
+
+    @Override
+    public List<ShardPlacement> listShardPlacements() {
+        return tx.execute(
+                status ->
+                        jdbc.sql("SELECT * FROM " + schema + ".shard_placement ORDER BY shard_id")
+                                .query((rs, rowNum) -> mapShardPlacement(rs))
+                                .list());
+    }
+
+    @Override
+    public ShardPlacement getShardPlacement(int shardId) {
+        return tx.execute(
+                status ->
+                        jdbc.sql(
+                                        "SELECT * FROM "
+                                                + schema
+                                                + ".shard_placement WHERE shard_id = :shardId")
+                                .param("shardId", shardId)
+                                .query((rs, rowNum) -> mapShardPlacement(rs))
+                                .optional()
+                                .orElse(null));
+    }
+
+    private static ClusterMetadata mapClusterMetadata(ResultSet rs) throws SQLException {
+        return mapClusterMetadataFrom(
+                uuid(rs, "cluster_id"),
+                rs.getInt("shard_count"),
+                rs.getLong("ring_version"),
+                instant(rs, "created_at"),
+                rs.getString("schema_version"));
+    }
+
+    private static ClusterMetadata mapClusterMetadataFrom(ClusterMetadata metadata) {
+        return mapClusterMetadataFrom(
+                metadata.clusterId(),
+                metadata.shardCount(),
+                metadata.ringVersion(),
+                metadata.createdAt(),
+                metadata.schemaVersion());
+    }
+
+    private static ClusterMetadata mapClusterMetadataFrom(
+            UUID clusterId,
+            int shardCount,
+            long ringVersion,
+            Instant createdAt,
+            String schemaVersion) {
+        return new ClusterMetadata(clusterId, shardCount, ringVersion, createdAt, schemaVersion);
+    }
+
+    private static ShardGroup mapShardGroup(ResultSet rs) throws SQLException {
+        return new ShardGroup(
+                rs.getString("group_id"),
+                rs.getString("endpoint"),
+                rs.getInt("weight"),
+                ShardGroup.Status.valueOf(rs.getString("status")),
+                instant(rs, "added_at"));
+    }
+
+    private static ShardPlacement mapShardPlacement(ResultSet rs) throws SQLException {
+        return new ShardPlacement(
+                rs.getInt("shard_id"),
+                rs.getString("group_id"),
+                ShardPlacement.Status.valueOf(rs.getString("status")),
+                rs.getLong("version"),
+                instant(rs, "updated_at"));
     }
 
     private Namespace findById(UUID namespaceId) {

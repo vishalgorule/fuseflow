@@ -11,9 +11,9 @@ import javax.sql.DataSource;
 public final class SchemaReadiness {
 
     /**
-     * Schema version expected by the current code. Keep in sync with V2 migration.
+     * Schema version expected by the current code. Keep in sync with the latest Flyway migration.
      */
-    public static final String EXPECTED_SCHEMA_VERSION = "2";
+    public static final String EXPECTED_SCHEMA_VERSION = "4";
 
     private SchemaReadiness() {
     }

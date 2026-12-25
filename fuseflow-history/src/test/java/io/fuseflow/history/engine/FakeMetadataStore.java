@@ -1,11 +1,14 @@
 package io.fuseflow.history.engine;
 
 import io.fuseflow.persistence.spi.MetadataStore;
+import io.fuseflow.persistence.spi.model.ClusterMetadata;
 import io.fuseflow.persistence.spi.model.Namespace;
 import io.fuseflow.persistence.spi.model.Namespace.NamespaceStatus;
 import io.fuseflow.persistence.spi.model.RequestIdRecord;
 import io.fuseflow.persistence.spi.model.SearchAttribute;
 import io.fuseflow.persistence.spi.model.ServiceNode;
+import io.fuseflow.persistence.spi.model.ShardGroup;
+import io.fuseflow.persistence.spi.model.ShardPlacement;
 import io.fuseflow.persistence.spi.model.TaskQueueMetadata;
 
 import java.time.Instant;
@@ -126,5 +129,31 @@ final class FakeMetadataStore implements MetadataStore {
     @Override
     public void putRequestIdRecord(RequestIdRecord record) {
         throw new UnsupportedOperationException();
+    }
+
+    @Override
+    public ClusterMetadata getClusterMetadata() {
+        return null;
+    }
+
+    @Override
+    public ClusterMetadata createClusterIfAbsent(
+            ClusterMetadata metadata, List<ShardGroup> groups, List<ShardPlacement> placements) {
+        throw new UnsupportedOperationException();
+    }
+
+    @Override
+    public List<ShardGroup> listShardGroups() {
+        return List.of();
+    }
+
+    @Override
+    public List<ShardPlacement> listShardPlacements() {
+        return List.of();
+    }
+
+    @Override
+    public ShardPlacement getShardPlacement(int shardId) {
+        return null;
     }
 }

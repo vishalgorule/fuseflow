@@ -9,11 +9,16 @@ import io.fuseflow.persistence.postgres.PostgresExecutionStore;
 import io.fuseflow.persistence.postgres.PostgresMetadataStore;
 import io.fuseflow.persistence.postgres.PostgresTaskStore;
 import io.fuseflow.persistence.postgres.PostgresVisibilityStore;
+import io.fuseflow.persistence.routing.ClusterBootstrap;
+import io.fuseflow.persistence.routing.PlacementCache;
+import io.fuseflow.persistence.routing.RoutingExecutionStore;
 import io.fuseflow.persistence.spi.ExecutionStore;
 import io.fuseflow.persistence.spi.MetadataStore;
 import io.fuseflow.persistence.spi.ShardMap;
+import io.fuseflow.persistence.spi.ShardRing;
 import io.fuseflow.persistence.spi.TaskStore;
 import io.fuseflow.persistence.spi.VisibilityStore;
+import io.fuseflow.persistence.spi.model.ShardGroup;
 
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -23,6 +28,9 @@ import org.springframework.context.annotation.Configuration;
 import javax.sql.DataSource;
 import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
+import java.util.List;
+import java.util.Map;
 
 /**
  * Wires the Postgres stores, the M2 matching stub, and the history core into the API process. This
@@ -33,24 +41,55 @@ import java.time.Duration;
 public class StorageConfiguration {
 
     @Bean
-    public ShardMap shardMap(
-            @Value("${fuseflow.shard-count:4096}") int shardCount,
-            @Value("${fuseflow.shards-per-group:256}") int shardsPerGroup) {
-        return new ShardMap(shardCount, shardsPerGroup);
+    public ShardMap shardMap(@Value("${fuseflow.shard-count:4096}") int shardCount) {
+        return new ShardMap(shardCount);
     }
 
     @Bean
     public MetadataStore metadataStore(
-            DataSource dataSource, @Value("${fuseflow.migrate-on-start:false}") boolean migrateOnStart) {
+            DataSource dataSource,
+            ShardMap shardMap,
+            @Value("${fuseflow.migrate-on-start:false}") boolean migrateOnStart,
+            @Value("${fuseflow.bootstrap-topology-on-start:true}") boolean bootstrapTopologyOnStart,
+            @Value("${fuseflow.execution.group-id:exec-1}") String groupId,
+            @Value("${spring.datasource.url:local}") String endpoint,
+            Clock clock) {
         if (migrateOnStart) {
             PersistenceMigrations.migrateAndVerify(dataSource);
         }
-        return new PostgresMetadataStore(dataSource);
+        PostgresMetadataStore metadataStore = new PostgresMetadataStore(dataSource);
+        if (migrateOnStart || bootstrapTopologyOnStart) {
+            Instant now = clock.instant();
+            ClusterBootstrap.ensureInitialized(
+                    metadataStore,
+                    shardMap.shardCount(),
+                    List.of(
+                            new ShardGroup(
+                                    groupId,
+                                    endpoint,
+                                    ShardRing.DEFAULT_WEIGHT,
+                                    ShardGroup.Status.ACTIVE,
+                                    now)),
+                    now);
+        }
+        return metadataStore;
     }
 
     @Bean
-    public ExecutionStore executionStore(DataSource dataSource) {
-        return new PostgresExecutionStore(dataSource);
+    public PlacementCache placementCache(
+            MetadataStore metadataStore,
+            Clock clock,
+            @Value("${fuseflow.placement-refresh-interval:2s}") Duration refreshInterval) {
+        return new PlacementCache(metadataStore, refreshInterval, clock);
+    }
+
+    @Bean
+    public ExecutionStore executionStore(
+            DataSource dataSource,
+            PlacementCache placementCache,
+            @Value("${fuseflow.execution.group-id:exec-1}") String groupId) {
+        PostgresExecutionStore groupStore = new PostgresExecutionStore(dataSource);
+        return new RoutingExecutionStore(placementCache, Map.of(groupId, groupStore));
     }
 
     @Bean

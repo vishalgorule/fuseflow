@@ -11,8 +11,11 @@ spring:
 
 fuseflow:
   shard-count: ${FUSEFLOW_SHARD_COUNT:4096}
-  shards-per-group: ${FUSEFLOW_SHARDS_PER_GROUP:256}
+  execution:
+    group-id: ${FUSEFLOW_EXECUTION_GROUP_ID:exec-1}
+  placement-refresh-interval: ${FUSEFLOW_PLACEMENT_REFRESH_INTERVAL:2s}
   migrate-on-start: ${FUSEFLOW_MIGRATE_ON_START:false}
+  bootstrap-topology-on-start: ${FUSEFLOW_BOOTSTRAP_TOPOLOGY_ON_START:true}
   history:
     node-id: ${FUSEFLOW_HISTORY_NODE_ID:dev-history-1}
     runtime-enabled: ${FUSEFLOW_HISTORY_RUNTIME_ENABLED:true}

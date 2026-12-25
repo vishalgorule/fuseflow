@@ -9,14 +9,20 @@ import io.fuseflow.persistence.spi.ExecutionStore;
 import io.fuseflow.persistence.spi.MetadataStore;
 import io.fuseflow.persistence.spi.StoreException;
 import io.fuseflow.persistence.spi.model.CreateExecutionRequest;
+import io.fuseflow.persistence.spi.model.CreateExecutionRequest.ConflictPolicy;
 import io.fuseflow.persistence.spi.model.CreateExecutionResult;
 import io.fuseflow.persistence.spi.model.CreateExecutionResult.CreateOutcome;
+import io.fuseflow.persistence.spi.model.CurrentExecution;
+import io.fuseflow.persistence.spi.model.ExecutionLoad;
+import io.fuseflow.persistence.spi.model.ExecutionRecord;
+import io.fuseflow.persistence.spi.model.ExecutionSnapshot;
+import io.fuseflow.persistence.spi.model.ExistingRunTermination;
 import io.fuseflow.persistence.spi.model.HistoryEvent;
 import io.fuseflow.persistence.spi.model.Namespace;
 import io.fuseflow.persistence.spi.model.ShardTask;
 import io.fuseflow.persistence.spi.model.ShardTask.ShardTaskKind;
+import io.fuseflow.persistence.spi.model.WorkflowStatus;
 
-import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -30,7 +36,7 @@ import java.util.UUID;
  */
 final class WorkflowStarter {
 
-    private static final Duration REQUEST_ID_TTL = Duration.ofDays(3650);
+    private static final int MAX_CONFLICT_ATTEMPTS = 3;
 
     private final MetadataStore metadataStore;
     private final HistorySupport support;
@@ -45,42 +51,51 @@ final class WorkflowStarter {
         Namespace namespace = requireNamespace(request.namespaceId());
         int shardId = support.shardIdFor(namespace.namespaceId(), request.workflowId());
         String requestId = HistorySupport.blankToNull(request.requestId());
-
         long rangeId = support.ensureOwned(shardId);
-        Instant now = support.now();
         UUID runId = UUID.randomUUID();
 
-        List<HistoryEvent> events = startEvents(request, runId, now);
-        List<ShardTask> tasks = startTasks(request, runId, shardId, now, events);
-        CreateExecutionRequest createRequest =
-                createRequest(
-                        namespace,
-                        request,
-                        requestId,
-                        requestId == null ? null : now.plus(REQUEST_ID_TTL),
-                        runId,
-                        shardId,
-                        rangeId,
-                        now,
-                        events,
-                        tasks);
-
-        CreateExecutionResult result;
-        try {
-            result = support.executionStore().createExecution(createRequest);
-        } catch (StoreException.Fenced e) {
-            support.shards().release(shardId);
-            throw new HistoryException(Code.OWNER_MISMATCH, e.getMessage());
-        } catch (StoreException.AlreadyExists e) {
-            throw new HistoryException(Code.ALREADY_EXISTS, e.getMessage());
-        } catch (StoreException.InvalidArgument e) {
-            throw new HistoryException(Code.INVALID_ARGUMENT, e.getMessage());
+        for (int attempt = 0; attempt < MAX_CONFLICT_ATTEMPTS; attempt++) {
+            Instant now = support.now();
+            ExistingRunTermination termination = prepareTerminateExisting(request, shardId, now);
+            List<HistoryEvent> events = startEvents(request, runId, now);
+            List<ShardTask> tasks = startTasks(request, runId, shardId, now, events);
+            CreateExecutionRequest createRequest =
+                    createRequest(
+                            namespace,
+                            request,
+                            requestId,
+                            runId,
+                            shardId,
+                            rangeId,
+                            now,
+                            termination,
+                            events,
+                            tasks);
+            try {
+                CreateExecutionResult result =
+                        support.executionStore().createExecution(createRequest);
+                return new StartWorkflowResult(
+                        namespace.namespaceId(),
+                        request.workflowId(),
+                        result.runId(),
+                        result.outcome() == CreateOutcome.CREATED);
+            } catch (StoreException.Fenced e) {
+                support.shards().release(shardId);
+                throw new HistoryException(Code.OWNER_MISMATCH, e.getMessage());
+            } catch (StoreException.Conflict e) {
+                if (attempt + 1 < MAX_CONFLICT_ATTEMPTS) {
+                    continue;
+                }
+                throw new HistoryException(
+                        Code.UNAVAILABLE, "Concurrent start conflict: " + e.getMessage());
+            } catch (StoreException.AlreadyExists e) {
+                throw new HistoryException(Code.ALREADY_EXISTS, e.getMessage());
+            } catch (StoreException.InvalidArgument e) {
+                throw new HistoryException(Code.INVALID_ARGUMENT, e.getMessage());
+            }
         }
-        return new StartWorkflowResult(
-                namespace.namespaceId(),
-                request.workflowId(),
-                result.runId(),
-                result.outcome() == CreateOutcome.CREATED);
+        throw new HistoryException(
+                Code.UNAVAILABLE, "Could not start workflow: " + request.workflowId());
     }
 
     private static void validate(StartWorkflowRequest request) {
@@ -107,6 +122,55 @@ final class WorkflowStarter {
                     Code.FAILED_PRECONDITION, "Namespace is not accepting starts: " + namespace.name());
         }
         return namespace;
+    }
+
+    private ExistingRunTermination prepareTerminateExisting(
+            StartWorkflowRequest request, int shardId, Instant now) {
+        if (request.conflictPolicy() != ConflictPolicy.TERMINATE_EXISTING) {
+            return null;
+        }
+        CurrentExecution current =
+                support.executionStore()
+                        .getCurrentExecution(shardId, request.namespaceId(), request.workflowId());
+        if (current == null || current.status() != WorkflowStatus.RUNNING) {
+            return null;
+        }
+        ExecutionLoad load =
+                support.executionStore()
+                        .loadExecution(
+                                shardId,
+                                request.namespaceId(),
+                                request.workflowId(),
+                                current.runId());
+        if (load == null || load.execution().status() != WorkflowStatus.RUNNING) {
+            return null;
+        }
+        ExecutionRecord existing = load.execution();
+        long eventId = existing.nextEventId();
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put(HistoryFields.REASON, "Workflow ID conflict policy TERMINATE_EXISTING");
+        data.put(HistoryFields.DETAILS, null);
+        data.put(HistoryFields.IDENTITY, request.identity());
+        HistoryEvent terminated =
+                new HistoryEvent(
+                        eventId,
+                        now,
+                        EventTypes.WORKFLOW_EXECUTION_TERMINATED,
+                        Json.write(data));
+        WorkflowState clearedState = new WorkflowState();
+        ExecutionSnapshot snapshot =
+                new ExecutionSnapshot(eventId, clearedState.toSnapshotJson(), now);
+        List<ShardTask> tasks =
+                List.of(
+                        HistorySupport.visibilityCloseTask(existing, now, eventId),
+                        HistorySupport.replicationTask(existing, List.of(terminated), now));
+        return new ExistingRunTermination(
+                existing.runId(),
+                existing.nextEventId(),
+                existing.dbRecordVersion(),
+                terminated,
+                snapshot,
+                tasks);
     }
 
     private static List<HistoryEvent> startEvents(
@@ -197,11 +261,11 @@ final class WorkflowStarter {
             Namespace namespace,
             StartWorkflowRequest request,
             String requestId,
-            Instant requestIdExpiresAt,
             UUID runId,
             int shardId,
             long rangeId,
             Instant now,
+            ExistingRunTermination terminateExisting,
             List<HistoryEvent> events,
             List<ShardTask> tasks) {
         String memoJson = request.memo().isEmpty() ? null : Json.write(request.memo());
@@ -217,13 +281,13 @@ final class WorkflowStarter {
                 .taskQueue(request.taskQueue())
                 .startTime(now)
                 .requestId(requestId)
-                .requestIdExpiresAt(requestIdExpiresAt)
                 .retentionDays(namespace.retentionDays())
                 .memoJson(memoJson)
                 .searchAttributesJson(searchAttributesJson)
                 .buildId(HistorySupport.blankToNull(request.buildId()))
                 .conflictPolicy(request.conflictPolicy())
                 .reusePolicy(request.reusePolicy())
+                .terminateExisting(terminateExisting)
                 .events(events)
                 .tasks(tasks)
                 .build();

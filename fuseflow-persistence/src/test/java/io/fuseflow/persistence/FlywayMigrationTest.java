@@ -43,7 +43,7 @@ class FlywayMigrationTest {
             try (ResultSet resultSet =
                          statement.executeQuery("SELECT value FROM fuseflow_meta WHERE key = 'schema_version'")) {
                 resultSet.next();
-                assertEquals("2", resultSet.getString(1));
+                assertEquals("4", resultSet.getString(1));
             }
         }
     }

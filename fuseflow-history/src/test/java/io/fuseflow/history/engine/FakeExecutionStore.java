@@ -12,6 +12,7 @@ import io.fuseflow.persistence.spi.model.ExecutionRecord;
 import io.fuseflow.persistence.spi.model.ExecutionSnapshot;
 import io.fuseflow.persistence.spi.model.ExecutionUpdateRequest;
 import io.fuseflow.persistence.spi.model.ExecutionUpdateResult;
+import io.fuseflow.persistence.spi.model.ExistingRunTermination;
 import io.fuseflow.persistence.spi.model.HistoryEvent;
 import io.fuseflow.persistence.spi.model.RequestIdRecord;
 import io.fuseflow.persistence.spi.model.ShardLease;
@@ -128,9 +129,6 @@ final class FakeExecutionStore implements ExecutionStore {
                             request.namespaceId(), request.workflowId(), request.requestId());
             RequestIdRecord existing = requestIds.get(requestKey);
             if (existing != null) {
-                boolean active =
-                        request.requestIdExpiresAt() != null
-                                && existing.expiresAt().isAfter(request.startTime());
                 ExecutionRecord existingExecution =
                         executions.get(
                                 new ExecutionKey(
@@ -138,7 +136,7 @@ final class FakeExecutionStore implements ExecutionStore {
                                         request.namespaceId(),
                                         request.workflowId(),
                                         existing.runId()));
-                if (active && existingExecution != null) {
+                if (existingExecution != null) {
                     return new CreateExecutionResult(
                             CreateOutcome.EXISTING,
                             existingExecution.runId(),
@@ -169,7 +167,15 @@ final class FakeExecutionStore implements ExecutionStore {
                             existing.nextEventId(),
                             existing.dbRecordVersion());
                 }
-                closeExisting(existing, WorkflowStatus.TERMINATED, request.startTime());
+                ExistingRunTermination termination = request.terminateExisting();
+                if (termination == null
+                        || !termination.runId().equals(existing.runId())
+                        || termination.expectedNextEventId() != existing.nextEventId()
+                        || termination.expectedRecordVersion() != existing.dbRecordVersion()
+                        || termination.event().eventId() != existing.nextEventId()) {
+                    throw new StoreException.Conflict("Current run changed");
+                }
+                closeExisting(existing, WorkflowStatus.TERMINATED, request.startTime(), termination);
             } else if (existing != null) {
                 switch (request.reusePolicy()) {
                     case ALLOW_DUPLICATE -> {
@@ -237,8 +243,7 @@ final class FakeExecutionStore implements ExecutionStore {
                             request.workflowId(),
                             request.requestId(),
                             request.runId(),
-                            request.startTime(),
-                            request.requestIdExpiresAt()));
+                            request.startTime()));
         }
         return new CreateExecutionResult(CreateOutcome.CREATED, request.runId(), nextEventId, 0);
     }
@@ -399,13 +404,18 @@ final class FakeExecutionStore implements ExecutionStore {
         return result;
     }
 
-    private void closeExisting(ExecutionRecord existing, WorkflowStatus status, Instant now) {
+    private void closeExisting(
+            ExecutionRecord existing,
+            WorkflowStatus status,
+            Instant now,
+            ExistingRunTermination termination) {
         ExecutionKey key =
                 new ExecutionKey(
                         existing.shardId(),
                         existing.namespaceId(),
                         existing.workflowId(),
                         existing.runId());
+        long nextEventId = validateContiguous(existing.nextEventId(), List.of(termination.event()));
         ExecutionRecord closed =
                 ExecutionRecord.builder()
                         .shardId(existing.shardId())
@@ -418,7 +428,7 @@ final class FakeExecutionStore implements ExecutionStore {
                         .startTime(existing.startTime())
                         .closeTime(now)
                         .executionTime(existing.executionTime())
-                        .nextEventId(existing.nextEventId())
+                        .nextEventId(nextEventId)
                         .dbRecordVersion(existing.dbRecordVersion() + 1)
                         .memoJson(existing.memoJson())
                         .searchAttributesJson(existing.searchAttributesJson())
@@ -429,6 +439,11 @@ final class FakeExecutionStore implements ExecutionStore {
                         .retentionDays(existing.retentionDays())
                         .build();
         executions.put(key, closed);
+        eventLog.get(key).add(termination.event());
+        if (termination.snapshot() != null) {
+            snapshots.put(key, termination.snapshot());
+        }
+        insertTasks(existing.shardId(), termination.tasks());
     }
 
     private List<ShardTask> insertTasks(int shardId, List<ShardTask> tasks) {

@@ -62,6 +62,86 @@ class WorkflowCommandProcessorTest {
     }
 
     @Test
+    void rejectsInvalidCommandAttributes() {
+        HistoryException missingId =
+                assertThrows(
+                        HistoryException.class,
+                        () ->
+                                WorkflowCommandProcessor.validate(
+                                        List.of(
+                                                WorkflowCommand.of(
+                                                        WorkflowCommands.SCHEDULE_ACTIVITY_TASK,
+                                                        Map.of(
+                                                                HistoryFields.ACTIVITY_TYPE,
+                                                                "Payment")))));
+        assertEquals(Code.INVALID_ARGUMENT, missingId.code());
+
+        Map<String, Object> missingType = new LinkedHashMap<>();
+        missingType.put(HistoryFields.ACTIVITY_ID, "act-1");
+        HistoryException typeError =
+                assertThrows(
+                        HistoryException.class,
+                        () ->
+                                WorkflowCommandProcessor.validate(
+                                        List.of(
+                                                WorkflowCommand.of(
+                                                        WorkflowCommands.SCHEDULE_ACTIVITY_TASK,
+                                                        missingType))));
+        assertEquals(Code.INVALID_ARGUMENT, typeError.code());
+
+        Map<String, Object> negativeTimeout = scheduleAttributes("act-1");
+        negativeTimeout.put(HistoryFields.START_TO_CLOSE_TIMEOUT_MS, -1);
+        HistoryException timeoutError =
+                assertThrows(
+                        HistoryException.class,
+                        () ->
+                                WorkflowCommandProcessor.validate(
+                                        List.of(
+                                                WorkflowCommand.of(
+                                                        WorkflowCommands.SCHEDULE_ACTIVITY_TASK,
+                                                        negativeTimeout))));
+        assertEquals(Code.INVALID_ARGUMENT, timeoutError.code());
+
+        HistoryException duplicateId =
+                assertThrows(
+                        HistoryException.class,
+                        () ->
+                                WorkflowCommandProcessor.validate(
+                                        List.of(
+                                                WorkflowCommand.of(
+                                                        WorkflowCommands.SCHEDULE_ACTIVITY_TASK,
+                                                        scheduleAttributes("act-1")),
+                                                WorkflowCommand.of(
+                                                        WorkflowCommands.SCHEDULE_ACTIVITY_TASK,
+                                                        scheduleAttributes("act-1")))));
+        assertEquals(Code.INVALID_ARGUMENT, duplicateId.code());
+
+        HistoryException missingFailure =
+                assertThrows(
+                        HistoryException.class,
+                        () ->
+                                WorkflowCommandProcessor.validate(
+                                        List.of(
+                                                WorkflowCommand.of(
+                                                        WorkflowCommands.FAIL_WORKFLOW_EXECUTION,
+                                                        Map.of()))));
+        assertEquals(Code.INVALID_ARGUMENT, missingFailure.code());
+
+        WorkflowCommandProcessor.validate(
+                List.of(
+                        WorkflowCommand.of(
+                                WorkflowCommands.SCHEDULE_ACTIVITY_TASK,
+                                scheduleAttributes("act-1"))));
+    }
+
+    private static Map<String, Object> scheduleAttributes(String activityId) {
+        Map<String, Object> attributes = new LinkedHashMap<>();
+        attributes.put(HistoryFields.ACTIVITY_ID, activityId);
+        attributes.put(HistoryFields.ACTIVITY_TYPE, "Payment");
+        return attributes;
+    }
+
+    @Test
     void appliesScheduleActivityAndCompleteCommands() {
         UUID namespaceId = UUID.randomUUID();
         UUID runId = UUID.randomUUID();

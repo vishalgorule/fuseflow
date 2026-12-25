@@ -32,6 +32,7 @@ final class WorkflowCommandProcessor {
             throw new HistoryException(
                     Code.INVALID_ARGUMENT, "Too many commands: " + commands.size());
         }
+        Set<String> activityIds = new HashSet<>();
         for (int i = 0; i < commands.size(); i++) {
             WorkflowCommand command = commands.get(i);
             if (command == null || command.commandType() == null) {
@@ -47,6 +48,52 @@ final class WorkflowCommandProcessor {
                         Code.INVALID_ARGUMENT,
                         "Terminal command must be last: " + command.commandType());
             }
+            validateAttributes(command, activityIds);
+        }
+    }
+
+    private static void validateAttributes(WorkflowCommand command, Set<String> activityIds) {
+        Map<String, Object> attributes = command.attributes();
+        switch (command.commandType()) {
+            case WorkflowCommands.SCHEDULE_ACTIVITY_TASK -> {
+                String activityId =
+                        Json.requiredString(attributes, HistoryFields.ACTIVITY_ID).trim();
+                if (activityId.isEmpty()) {
+                    throw new HistoryException(
+                            Code.INVALID_ARGUMENT, "Missing required field: activityId");
+                }
+                Json.requiredString(attributes, HistoryFields.ACTIVITY_TYPE);
+                requireNonNegativeTimeout(attributes, HistoryFields.START_TO_CLOSE_TIMEOUT_MS);
+                requireNonNegativeTimeout(attributes, HistoryFields.SCHEDULE_TO_START_TIMEOUT_MS);
+                requireNonNegativeTimeout(attributes, HistoryFields.SCHEDULE_TO_CLOSE_TIMEOUT_MS);
+                requireNonNegativeTimeout(attributes, HistoryFields.HEARTBEAT_TIMEOUT_MS);
+                if (!activityIds.add(activityId)) {
+                    throw new HistoryException(
+                            Code.INVALID_ARGUMENT,
+                            "Duplicate activity id in decision: " + activityId);
+                }
+            }
+            case WorkflowCommands.FAIL_WORKFLOW_EXECUTION -> {
+                if (attributes.get(HistoryFields.FAILURE) == null) {
+                    throw new HistoryException(
+                            Code.INVALID_ARGUMENT, "Missing required field: failure");
+                }
+            }
+            default -> {
+                // Complete and cancel workflow commands carry optional data.
+            }
+        }
+    }
+
+    private static void requireNonNegativeTimeout(
+            Map<String, Object> attributes, String field) {
+        if (!attributes.containsKey(field)) {
+            return;
+        }
+        long value = Json.longValue(attributes, field, 0);
+        if (value < 0) {
+            throw new HistoryException(
+                    Code.INVALID_ARGUMENT, field + " must not be negative");
         }
     }
 

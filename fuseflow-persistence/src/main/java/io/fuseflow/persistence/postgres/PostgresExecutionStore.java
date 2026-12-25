@@ -2,11 +2,24 @@ package io.fuseflow.persistence.postgres;
 
 import io.fuseflow.persistence.spi.ExecutionStore;
 import io.fuseflow.persistence.spi.StoreException;
-import io.fuseflow.persistence.spi.model.*;
+import io.fuseflow.persistence.spi.model.CreateExecutionRequest;
 import io.fuseflow.persistence.spi.model.CreateExecutionRequest.ConflictPolicy;
+import io.fuseflow.persistence.spi.model.CreateExecutionResult;
 import io.fuseflow.persistence.spi.model.CreateExecutionResult.CreateOutcome;
+import io.fuseflow.persistence.spi.model.CurrentExecution;
+import io.fuseflow.persistence.spi.model.ExecutionLoad;
+import io.fuseflow.persistence.spi.model.ExecutionRecord;
+import io.fuseflow.persistence.spi.model.ExecutionSnapshot;
+import io.fuseflow.persistence.spi.model.ExecutionUpdateRequest;
+import io.fuseflow.persistence.spi.model.ExecutionUpdateResult;
+import io.fuseflow.persistence.spi.model.ExistingRunTermination;
+import io.fuseflow.persistence.spi.model.HistoryEvent;
+import io.fuseflow.persistence.spi.model.ShardLease;
+import io.fuseflow.persistence.spi.model.ShardState;
+import io.fuseflow.persistence.spi.model.ShardTask;
 import io.fuseflow.persistence.spi.model.ShardTask.ShardTaskKind;
 import io.fuseflow.persistence.spi.model.ShardTask.ShardTaskState;
+import io.fuseflow.persistence.spi.model.WorkflowStatus;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -22,7 +35,9 @@ import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 
-import static io.fuseflow.persistence.postgres.PostgresSupport.*;
+import static io.fuseflow.persistence.postgres.PostgresSupport.instant;
+import static io.fuseflow.persistence.postgres.PostgresSupport.ts;
+import static io.fuseflow.persistence.postgres.PostgresSupport.uuid;
 
 /**
  * Postgres implementation of {@link ExecutionStore}. One adapter serves one shard-group schema.
@@ -172,7 +187,8 @@ public final class PostgresExecutionStore implements ExecutionStore {
                     jdbc.sql(
                                     "INSERT INTO "
                                             + schema
-                                            + ".shard_states (shard_id, range_id, updated_at) VALUES (:shardId, 0, now())"
+                                            + ".shard_states (shard_id, range_id, updated_at) VALUES"
+                                            + " (:shardId, 0, now())"
                                             + " ON CONFLICT (shard_id) DO NOTHING")
                             .param("shardId", shardId)
                             .update();
@@ -309,7 +325,7 @@ public final class PostgresExecutionStore implements ExecutionStore {
                                         existingExecution.dbRecordVersion());
                             }
                             // TERMINATE_EXISTING: close the current run in the same transaction.
-                            terminateCurrentRun(existingExecution);
+                            terminateCurrentRun(request, existingExecution);
                         } else {
                             switch (request.reusePolicy()) {
                                 case ALLOW_DUPLICATE -> {
@@ -638,7 +654,8 @@ public final class PostgresExecutionStore implements ExecutionStore {
                                                 "DELETE FROM "
                                                         + schema
                                                         + ".history_events WHERE shard_id = :shardId"
-                                                        + " AND namespace_id = :namespaceId AND workflow_id = :workflowId"
+                                                        + " AND namespace_id = :namespaceId"
+                                                        + " AND workflow_id = :workflowId"
                                                         + " AND run_id = :runId")
                                         .param("shardId", shardId)
                                         .param("namespaceId", namespaceId)
@@ -692,8 +709,10 @@ public final class PostgresExecutionStore implements ExecutionStore {
                                                 "DELETE FROM "
                                                         + schema
                                                         + ".history_events WHERE shard_id = :shardId"
-                                                        + " AND namespace_id = :namespaceId AND workflow_id = :workflowId"
-                                                        + " AND run_id = :runId AND event_id <= :upToEventId")
+                                                        + " AND namespace_id = :namespaceId"
+                                                        + " AND workflow_id = :workflowId"
+                                                        + " AND run_id = :runId"
+                                                        + " AND event_id <= :upToEventId")
                                         .param("shardId", shardId)
                                         .param("namespaceId", namespaceId)
                                         .param("workflowId", workflowId)
@@ -754,21 +773,13 @@ public final class PostgresExecutionStore implements ExecutionStore {
      * record, or the existing run when an active record points to a live execution.
      */
     private CreateExecutionResult claimRequestId(CreateExecutionRequest request) {
-        Instant expiresAt = request.requestIdExpiresAt();
-        if (expiresAt == null) {
-            throw new StoreException.InvalidArgument(
-                    "requestIdExpiresAt is required when requestId is set");
-        }
         String claimSql =
                 "INSERT INTO "
                         + metadataSchema
-                        + ".request_id_records AS r (namespace_id, workflow_id, request_id, run_id,"
-                        + " created_at, expires_at)"
-                        + " VALUES (:namespaceId, :workflowId, :requestId, :runId, :createdAt, :expiresAt)"
-                        + " ON CONFLICT (namespace_id, workflow_id, request_id) DO UPDATE SET"
-                        + " run_id = EXCLUDED.run_id, created_at = EXCLUDED.created_at,"
-                        + " expires_at = EXCLUDED.expires_at"
-                        + " WHERE r.expires_at <= now()"
+                        + ".request_id_records (namespace_id, workflow_id, request_id, run_id,"
+                        + " created_at)"
+                        + " VALUES (:namespaceId, :workflowId, :requestId, :runId, :createdAt)"
+                        + " ON CONFLICT (namespace_id, workflow_id, request_id) DO NOTHING"
                         + " RETURNING run_id";
         for (int attempt = 0; attempt < 3; attempt++) {
             UUID claimed =
@@ -778,7 +789,6 @@ public final class PostgresExecutionStore implements ExecutionStore {
                             .param("requestId", request.requestId())
                             .param("runId", request.runId())
                             .param("createdAt", ts(request.startTime()))
-                            .param("expiresAt", ts(expiresAt))
                             .query((rs, rowNum) -> uuid(rs, "run_id"))
                             .optional()
                             .orElse(null);
@@ -786,10 +796,7 @@ public final class PostgresExecutionStore implements ExecutionStore {
                 return null;
             }
             ExistingRequestId existing = findRequestIdRecord(request);
-            if (existing == null || !existing.active()) {
-                if (existing != null) {
-                    deleteRequestIdRecord(request, existing.runId());
-                }
+            if (existing == null) {
                 continue;
             }
             ExecutionRecord execution =
@@ -814,17 +821,14 @@ public final class PostgresExecutionStore implements ExecutionStore {
 
     private ExistingRequestId findRequestIdRecord(CreateExecutionRequest request) {
         return jdbc.sql(
-                        "SELECT run_id, (expires_at > now()) AS active FROM "
+                        "SELECT run_id FROM "
                                 + metadataSchema
                                 + ".request_id_records WHERE namespace_id = :namespaceId"
                                 + " AND workflow_id = :workflowId AND request_id = :requestId FOR UPDATE")
                 .param("namespaceId", request.namespaceId())
                 .param("workflowId", request.workflowId())
                 .param("requestId", request.requestId())
-                .query(
-                        (rs, rowNum) ->
-                                new ExistingRequestId(
-                                        uuid(rs, "run_id"), rs.getBoolean("active")))
+                .query((rs, rowNum) -> new ExistingRequestId(uuid(rs, "run_id")))
                 .optional()
                 .orElse(null);
     }
@@ -843,20 +847,74 @@ public final class PostgresExecutionStore implements ExecutionStore {
                 .update();
     }
 
-    private void terminateCurrentRun(ExecutionRecord existing) {
+    private void terminateCurrentRun(
+            CreateExecutionRequest request, ExecutionRecord existing) {
+        ExistingRunTermination termination = request.terminateExisting();
+        if (termination == null) {
+            throw new StoreException.Conflict(
+                    "Current run changed; retry start: " + request.workflowId());
+        }
+        if (!termination.runId().equals(existing.runId())
+                || termination.expectedNextEventId() != existing.nextEventId()
+                || termination.expectedRecordVersion() != existing.dbRecordVersion()
+                || termination.event().eventId() != existing.nextEventId()) {
+            throw new StoreException.Conflict(
+                    "Current run changed; retry start: " + request.workflowId());
+        }
+        long newNextEventId =
+                validateContiguousEvents(
+                        existing.nextEventId(), List.of(termination.event()));
         String sql =
                 "UPDATE "
                         + schema
-                        + ".executions SET status = 'TERMINATED', close_time = now(),"
-                        + " db_record_version = db_record_version + 1"
+                        + ".executions SET status = 'TERMINATED', close_time = :closeTime,"
+                        + " next_event_id = :nextEventId, db_record_version = db_record_version + 1"
                         + " WHERE shard_id = :shardId AND namespace_id = :namespaceId"
-                        + " AND workflow_id = :workflowId AND run_id = :runId AND status = 'RUNNING'";
-        jdbc.sql(sql)
+                        + " AND workflow_id = :workflowId AND run_id = :runId AND status = 'RUNNING'"
+                        + " AND next_event_id = :expectedNextEventId"
+                        + " AND db_record_version = :expectedRecordVersion";
+        int updated =
+                jdbc.sql(sql)
+                        .param("closeTime", ts(request.startTime()))
+                        .param("nextEventId", newNextEventId)
+                        .param("shardId", existing.shardId())
+                        .param("namespaceId", existing.namespaceId())
+                        .param("workflowId", existing.workflowId())
+                        .param("runId", existing.runId())
+                        .param("expectedNextEventId", existing.nextEventId())
+                        .param("expectedRecordVersion", existing.dbRecordVersion())
+                        .update();
+        if (updated == 0) {
+            throw new StoreException.Conflict(
+                    "Current run changed; retry start: " + request.workflowId());
+        }
+        jdbc.sql(
+                        "UPDATE "
+                                + schema
+                                + ".current_executions SET status = 'TERMINATED',"
+                                + " db_record_version = db_record_version + 1, updated_at = now()"
+                                + " WHERE shard_id = :shardId AND namespace_id = :namespaceId"
+                                + " AND workflow_id = :workflowId AND run_id = :runId")
                 .param("shardId", existing.shardId())
                 .param("namespaceId", existing.namespaceId())
                 .param("workflowId", existing.workflowId())
                 .param("runId", existing.runId())
                 .update();
+        insertEvents(
+                request.shardId(),
+                request.namespaceId(),
+                request.workflowId(),
+                existing.runId(),
+                List.of(termination.event()));
+        if (termination.snapshot() != null) {
+            insertSnapshot(
+                    request.shardId(),
+                    request.namespaceId(),
+                    request.workflowId(),
+                    existing.runId(),
+                    termination.snapshot());
+        }
+        insertTasks(request.shardId(), termination.tasks());
     }
 
     private long validateContiguousEvents(long expectedFirstEventId, List<HistoryEvent> events) {
@@ -1018,7 +1076,7 @@ public final class PostgresExecutionStore implements ExecutionStore {
                 .orElse(null);
     }
 
-    private record ExistingRequestId(UUID runId, boolean active) {
+    private record ExistingRequestId(UUID runId) {
     }
 
     private ExecutionRecord findExecution(

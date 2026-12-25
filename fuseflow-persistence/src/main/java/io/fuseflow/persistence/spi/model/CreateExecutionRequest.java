@@ -18,7 +18,6 @@ public record CreateExecutionRequest(
         String taskQueue,
         Instant startTime,
         String requestId,
-        Instant requestIdExpiresAt,
         Integer retentionDays,
         String memoJson,
         String searchAttributesJson,
@@ -27,6 +26,7 @@ public record CreateExecutionRequest(
         String rootWorkflowId,
         ConflictPolicy conflictPolicy,
         ReusePolicy reusePolicy,
+        ExistingRunTermination terminateExisting,
         List<HistoryEvent> events,
         List<ShardTask> tasks) {
 
@@ -56,7 +56,6 @@ public record CreateExecutionRequest(
         private String taskQueue;
         private Instant startTime = Instant.now();
         private String requestId;
-        private Instant requestIdExpiresAt;
         private Integer retentionDays;
         private String memoJson;
         private String searchAttributesJson;
@@ -65,6 +64,7 @@ public record CreateExecutionRequest(
         private String rootWorkflowId;
         private ConflictPolicy conflictPolicy = ConflictPolicy.FAIL;
         private ReusePolicy reusePolicy = ReusePolicy.ALLOW_DUPLICATE;
+        private ExistingRunTermination terminateExisting;
         private List<HistoryEvent> events = new ArrayList<>();
         private List<ShardTask> tasks = new ArrayList<>();
 
@@ -113,11 +113,6 @@ public record CreateExecutionRequest(
             return this;
         }
 
-        public Builder requestIdExpiresAt(Instant value) {
-            this.requestIdExpiresAt = value;
-            return this;
-        }
-
         public Builder retentionDays(Integer value) {
             this.retentionDays = value;
             return this;
@@ -158,6 +153,11 @@ public record CreateExecutionRequest(
             return this;
         }
 
+        public Builder terminateExisting(ExistingRunTermination value) {
+            this.terminateExisting = value;
+            return this;
+        }
+
         public Builder events(List<HistoryEvent> value) {
             this.events = new ArrayList<>(value);
             return this;
@@ -179,7 +179,6 @@ public record CreateExecutionRequest(
                     taskQueue,
                     startTime,
                     requestId,
-                    requestIdExpiresAt,
                     retentionDays,
                     memoJson,
                     searchAttributesJson,
@@ -188,6 +187,7 @@ public record CreateExecutionRequest(
                     rootWorkflowId,
                     conflictPolicy,
                     reusePolicy,
+                    terminateExisting,
                     List.copyOf(events),
                     List.copyOf(tasks));
         }
