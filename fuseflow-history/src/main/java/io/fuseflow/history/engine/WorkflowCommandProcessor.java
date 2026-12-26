@@ -210,9 +210,11 @@ final class WorkflowCommandProcessor {
                 Math.max(0, Json.longValue(attributes, HistoryFields.HEARTBEAT_TIMEOUT_MS, 0));
         Object input = attributes.get(HistoryFields.INPUT);
         Object retryPolicy = attributes.get(HistoryFields.RETRY_POLICY);
-        String idempotencyKey = Json.string(attributes, HistoryFields.IDEMPOTENCY_KEY);
-
         long scheduledEventId = HistorySupport.lastEventId(events) + 1;
+        String idempotencyKey = Json.string(attributes, HistoryFields.IDEMPOTENCY_KEY);
+        if (idempotencyKey == null || idempotencyKey.isBlank()) {
+            idempotencyKey = token.runId() + ":" + scheduledEventId + ":" + activityId;
+        }
         Map<String, Object> scheduledData = new LinkedHashMap<>();
         scheduledData.put(HistoryFields.ACTIVITY_ID, activityId);
         scheduledData.put(HistoryFields.ACTIVITY_TYPE, activityType);
@@ -247,8 +249,10 @@ final class WorkflowCommandProcessor {
         payload.put(HistoryFields.ATTEMPT, 1);
         payload.put(HistoryFields.START_TO_CLOSE_TIMEOUT_MS, startToClose);
         payload.put(HistoryFields.SCHEDULE_TO_CLOSE_TIMEOUT_MS, scheduleToClose);
+        payload.put(HistoryFields.SCHEDULE_TO_START_TIMEOUT_MS, scheduleToStart);
         payload.put(HistoryFields.HEARTBEAT_TIMEOUT_MS, heartbeat);
         payload.put(HistoryFields.RETRY_POLICY_JSON, retryPolicyJson);
+        payload.put(HistoryFields.IDEMPOTENCY_KEY, idempotencyKey);
         tasks.add(
                 ShardTask.builder()
                         .shardId(shardId)
@@ -267,5 +271,34 @@ final class WorkflowCommandProcessor {
                                         + scheduled.eventId()
                                         + ":1")
                         .build());
+        if (scheduleToStart > 0) {
+            Map<String, Object> timerPayload = new LinkedHashMap<>();
+            timerPayload.put(HistoryFields.SCHEDULED_EVENT_ID, scheduled.eventId());
+            timerPayload.put(HistoryFields.ACTIVITY_ID, activityId);
+            timerPayload.put(HistoryFields.ATTEMPT, 1);
+            timerPayload.put(HistoryFields.TIMEOUT_TYPE, EventTypes.TIMEOUT_SCHEDULE_TO_START);
+            tasks.add(
+                    HistorySupport.timerTask(
+                            execution,
+                            EventTypes.SHARD_TASK_ACTIVITY_TIMEOUT,
+                            now.plusMillis(scheduleToStart),
+                            now,
+                            "timer:act:s2s:" + token.runId() + ":" + scheduled.eventId() + ":1",
+                            timerPayload));
+        }
+        if (scheduleToClose > 0) {
+            Map<String, Object> timerPayload = new LinkedHashMap<>();
+            timerPayload.put(HistoryFields.SCHEDULED_EVENT_ID, scheduled.eventId());
+            timerPayload.put(HistoryFields.ACTIVITY_ID, activityId);
+            timerPayload.put(HistoryFields.TIMEOUT_TYPE, EventTypes.TIMEOUT_SCHEDULE_TO_CLOSE);
+            tasks.add(
+                    HistorySupport.timerTask(
+                            execution,
+                            EventTypes.SHARD_TASK_ACTIVITY_TIMEOUT,
+                            now.plusMillis(scheduleToClose),
+                            now,
+                            "timer:act:s2c:" + token.runId() + ":" + scheduled.eventId(),
+                            timerPayload));
+        }
     }
 }

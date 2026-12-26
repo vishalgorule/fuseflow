@@ -46,6 +46,22 @@ final class HistoryFields {
     static final String QUEUE_NAME = "queueName";
     static final String PARTITION_KEY = "partitionKey";
     static final String EVENTS = "events";
+    static final String TIMEOUT_TYPE = "timeoutType";
+    static final String RETRY_DELAY_MS = "retryDelayMs";
+    static final String NEXT_ATTEMPT_AT = "nextAttemptAt";
+    static final String HEARTBEAT_AT = "heartbeatAt";
+    static final String HEARTBEAT_DETAILS = "heartbeatDetails";
+    static final String LAST_FAILURE = "lastFailure";
+    static final String LAST_STARTED_EVENT_ID = "lastStartedEventId";
+    static final String WORKFLOW_TASK_TIMEOUT_MS_DEFAULT = "workflowTaskTimeoutMs";
+    static final String STICKY_QUEUE_NAME = "stickyQueueName";
+    static final String STICKY_SCHEDULE_TO_START_TIMEOUT_MS = "stickyScheduleToStartTimeoutMs";
+    static final String STICKY = "sticky";
+    static final String PREVIOUS_STARTED_EVENT_ID = "previousStartedEventId";
+    static final String CANCEL_REQUESTED = "cancelRequested";
+    static final String MATCHING_QUEUE_NAME = "queueName";
+    static final String MATCHING_PARTITION_KEY = "partitionKey";
+    static final String ERROR_TYPE = "errorType";
 
     private HistoryFields() {
     }

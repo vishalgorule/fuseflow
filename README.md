@@ -3,14 +3,15 @@
 Distributed workflow orchestration platform. The architecture plan is in
 [`docs/`](docs/README.md).
 
-M1 (storage SPI and Postgres reference backend) is complete. M2 (API service, history
-core, and workflow tasks) is in progress: `fuseflow-history` has the history core, shard
-ownership loop, shard task processor, start transition, workflow/activity task poll and
-respond, replication task records, and a durable task-store matching stub. `fuseflow-api`
-has REST endpoints and gRPC `OperatorService` namespace calls and `WorkflowService`
-start, describe, history, and terminate calls. `fuseflow-sdk` has the workflow
-annotations and deterministic replay core. Worker gRPC calls and worker loops are the
-next M3 slice. The `dev` profile wires API, history core, and the matching stub in one
+M1 (storage SPI and Postgres reference backend), M2 (API service, history core, and
+workflow tasks), and M3 (matching service, real workers, retries, sticky execution) are
+complete. `fuseflow-matching` owns task queue partitions, leases, durable backlog,
+long poll, dispatch leases, rate limits, backlog caps, and no-poller alerts.
+`fuseflow-history` runs workflow and activity lifecycles, server-side retries, timeouts,
+heartbeats, and sticky fallback. `fuseflow-api` serves REST and gRPC worker calls.
+`fuseflow-sdk` provides the Java worker with partition and sticky pollers, activity
+pollers, chunked history, and an LRU workflow state cache. The next milestone is M4
+(full workflow features). The `dev` profile wires API, history, and matching in one
 process.
 
 ## Requirements

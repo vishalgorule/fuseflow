@@ -26,6 +26,22 @@ final class EventTypes {
     public static final String SHARD_TASK_ADD_ACTIVITY_TASK = "AddActivityTask";
     public static final String SHARD_TASK_VISIBILITY_UPSERT = "VisibilityUpsert";
     public static final String SHARD_TASK_REPLICATION_RECORD = "ReplicationRecord";
+    public static final String SHARD_TASK_WORKFLOW_TASK_TIMEOUT = "WorkflowTaskTimeout";
+    public static final String SHARD_TASK_STICKY_TIMEOUT = "StickyScheduleToStartTimeout";
+    public static final String SHARD_TASK_ACTIVITY_TIMEOUT = "ActivityTimeout";
+    public static final String SHARD_TASK_ACTIVITY_RETRY = "ActivityRetry";
+
+    public static final String TIMEOUT_START_TO_CLOSE = "START_TO_CLOSE";
+    public static final String TIMEOUT_HEARTBEAT = "HEARTBEAT";
+    public static final String TIMEOUT_SCHEDULE_TO_START = "SCHEDULE_TO_START";
+    public static final String TIMEOUT_SCHEDULE_TO_CLOSE = "SCHEDULE_TO_CLOSE";
+
+    public static final String RETRY_STATE_RETRY = "RETRY";
+    public static final String RETRY_STATE_RETRY_EXHAUSTED = "RETRY_EXHAUSTED";
+    public static final String RETRY_STATE_NON_RETRYABLE = "NON_RETRYABLE_FAILURE";
+    public static final String RETRY_STATE_SCHEDULE_TO_CLOSE = "SCHEDULE_TO_CLOSE";
+    public static final String RETRY_STATE_CANCELED = "CANCELED";
+    public static final String RETRY_STATE_COMPLETED = "COMPLETED";
 
     private EventTypes() {
     }

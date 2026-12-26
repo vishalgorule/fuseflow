@@ -11,5 +11,19 @@ public record WorkflowTaskRequest(
         String workflowId,
         UUID runId,
         long scheduledEventId,
-        int attempt) {
+        int attempt,
+        String stickyQueueName,
+        long stickyScheduleToStartTimeoutMs,
+        long previousStartedEventId,
+        long workflowTaskTimeoutMs) {
+
+    public WorkflowTaskRequest(
+            UUID namespaceId,
+            String queueName,
+            String workflowId,
+            UUID runId,
+            long scheduledEventId,
+            int attempt) {
+        this(namespaceId, queueName, workflowId, runId, scheduledEventId, attempt, null, 0, 0, 10_000);
+    }
 }

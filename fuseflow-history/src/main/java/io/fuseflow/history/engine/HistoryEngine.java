@@ -1,9 +1,12 @@
 package io.fuseflow.history.engine;
 
 import io.fuseflow.history.matching.MatchingStub;
+import io.fuseflow.history.model.PollActivityTaskRequest;
+import io.fuseflow.history.model.PollWorkflowTaskRequest;
 import io.fuseflow.history.model.PolledActivityTask;
 import io.fuseflow.history.model.PolledWorkflowTask;
 import io.fuseflow.history.model.StartWorkflowRequest;
+import io.fuseflow.history.model.StickyAttributes;
 import io.fuseflow.history.model.StartWorkflowResult;
 import io.fuseflow.history.model.TaskQueueDescription;
 import io.fuseflow.history.model.WorkflowCommand;
@@ -98,6 +101,10 @@ public final class HistoryEngine {
         return workflowQueries.history(namespaceId, workflowId, runId, fromEventId, maxBytes);
     }
 
+    public WorkflowHistory getWorkflowTaskHistory(String taskToken, String nextPageToken) {
+        return workflowTasks.historyForTask(taskToken, nextPageToken);
+    }
+
     public void terminateWorkflow(
             UUID namespaceId, String workflowId, UUID runId, String reason, Object details, String identity) {
         workflowTerminator.terminate(namespaceId, workflowId, runId, reason, details, identity);
@@ -108,9 +115,21 @@ public final class HistoryEngine {
         return workflowTasks.poll(namespaceId, taskQueue, identity, timeout);
     }
 
+    public Optional<PolledWorkflowTask> pollWorkflowTask(PollWorkflowTaskRequest request) {
+        return workflowTasks.poll(request);
+    }
+
     public void respondWorkflowTaskCompleted(
             String taskToken, List<WorkflowCommand> commands, String identity) {
         workflowTasks.respondCompleted(taskToken, commands, identity);
+    }
+
+    public void respondWorkflowTaskCompleted(
+            String taskToken,
+            List<WorkflowCommand> commands,
+            String identity,
+            StickyAttributes stickyAttributes) {
+        workflowTasks.respondCompleted(taskToken, commands, identity, stickyAttributes);
     }
 
     public void respondWorkflowTaskFailed(
@@ -123,12 +142,51 @@ public final class HistoryEngine {
         return activityTasks.poll(namespaceId, taskQueue, identity, timeout);
     }
 
+    public Optional<PolledActivityTask> pollActivityTask(PollActivityTaskRequest request) {
+        return activityTasks.poll(request);
+    }
+
     public void respondActivityTaskCompleted(String taskToken, Object result) {
         activityTasks.respondCompleted(taskToken, result);
     }
 
     public void respondActivityTaskFailed(String taskToken, Object failure, String identity) {
         activityTasks.respondFailed(taskToken, failure, identity);
+    }
+
+    public void respondActivityTaskCanceled(String taskToken, Object details, String identity) {
+        activityTasks.respondCanceled(taskToken, details, identity);
+    }
+
+    public boolean recordActivityTaskHeartbeat(String taskToken, Object details) {
+        return activityTasks.recordHeartbeat(taskToken, details);
+    }
+
+    public void respondActivityTaskCompletedById(
+            UUID namespaceId, String workflowId, UUID runId, String activityId, Object result) {
+        activityTasks.respondCompletedById(namespaceId, workflowId, runId, activityId, result);
+    }
+
+    public void respondActivityTaskFailedById(
+            UUID namespaceId,
+            String workflowId,
+            UUID runId,
+            String activityId,
+            Object failure,
+            String identity) {
+        activityTasks.respondFailedById(
+                namespaceId, workflowId, runId, activityId, failure, identity);
+    }
+
+    public void respondActivityTaskCanceledById(
+            UUID namespaceId,
+            String workflowId,
+            UUID runId,
+            String activityId,
+            Object details,
+            String identity) {
+        activityTasks.respondCanceledById(
+                namespaceId, workflowId, runId, activityId, details, identity);
     }
 
     public void processShardTasksOnce() {

@@ -23,6 +23,14 @@
             <artifactId>fuseflow-history</artifactId>
         </dependency>
         <dependency>
+            <groupId>io.fuseflow</groupId>
+            <artifactId>fuseflow-matching</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>io.fuseflow</groupId>
+            <artifactId>fuseflow-sdk</artifactId>
+        </dependency>
+        <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-actuator</artifactId>
         </dependency>

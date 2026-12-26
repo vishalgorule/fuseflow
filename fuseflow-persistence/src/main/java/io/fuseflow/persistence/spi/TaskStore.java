@@ -2,6 +2,7 @@ package io.fuseflow.persistence.spi;
 
 import io.fuseflow.persistence.spi.model.BacklogStats;
 import io.fuseflow.persistence.spi.model.MatchingTask;
+import io.fuseflow.persistence.spi.model.MatchingTask.MatchingTaskKind;
 import io.fuseflow.persistence.spi.model.Partition;
 import io.fuseflow.persistence.spi.model.PartitionLease;
 
@@ -30,28 +31,45 @@ public interface TaskStore {
 
     /**
      * Durable idempotent enqueue by task id. Fails with ResourceExhausted at the backlog cap.
+     * Fails with Fenced when the caller does not hold the partition lease at {@code rangeId}.
      */
-    void enqueue(MatchingTask task);
+    void enqueue(MatchingTask task, long rangeId);
 
     /**
-     * Atomically claims up to {@code maxCount} ready tasks and marks them dispatched.
+     * Atomically claims up to {@code maxCount} ready tasks and marks them dispatched. Fails with
+     * Fenced on a stale partition lease.
      */
     List<MatchingTask> poll(
             UUID namespaceId,
             String queueName,
             String partitionKey,
+            long rangeId,
+            MatchingTaskKind kind,
             int maxCount,
             Duration deliveryLease);
 
     /**
-     * Removes a task.
+     * Removes a task. Fails with Fenced on a stale partition lease.
      */
-    boolean ack(UUID namespaceId, String queueName, String partitionKey, UUID taskId);
+    boolean ack(UUID namespaceId, String queueName, String partitionKey, UUID taskId, long rangeId);
 
     /**
-     * Returns dispatched tasks whose delivery lease has expired to ready state.
+     * Returns dispatched tasks whose delivery lease has expired to ready state. Fails with Fenced
+     * on a stale partition lease.
      */
-    int expireDispatched(UUID namespaceId, String queueName, String partitionKey, Instant now);
+    int expireDispatched(
+            UUID namespaceId, String queueName, String partitionKey, long rangeId, Instant now);
 
     BacklogStats backlogStats(UUID namespaceId, String queueName, String partitionKey);
+
+    /**
+     * Lists all partition rows for a queue, including sticky partitions.
+     */
+    List<Partition> listPartitions(UUID namespaceId, String queueName);
+
+    /**
+     * Deletes an idle sticky partition and its backlog. Fenced by the partition range id.
+     */
+    boolean deletePartition(
+            UUID namespaceId, String queueName, String partitionKey, long rangeId);
 }

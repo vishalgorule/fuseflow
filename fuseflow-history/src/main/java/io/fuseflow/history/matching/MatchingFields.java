@@ -19,6 +19,13 @@ public final class MatchingFields {
     public static final String SCHEDULE_TO_CLOSE_TIMEOUT_MS = "scheduleToCloseTimeoutMs";
     public static final String HEARTBEAT_TIMEOUT_MS = "heartbeatTimeoutMs";
     public static final String RETRY_POLICY_JSON = "retryPolicyJson";
+    public static final String SCHEDULE_TO_START_TIMEOUT_MS = "scheduleToStartTimeoutMs";
+    public static final String STICKY_QUEUE_NAME = "stickyQueueName";
+    public static final String STICKY_SCHEDULE_TO_START_TIMEOUT_MS = "stickyScheduleToStartTimeoutMs";
+    public static final String PREVIOUS_STARTED_EVENT_ID = "previousStartedEventId";
+    public static final String WORKFLOW_TASK_TIMEOUT_MS = "workflowTaskTimeoutMs";
+    public static final String IDEMPOTENCY_KEY = "idempotencyKey";
+    public static final String DELIVERY_LEASE_MS = "deliveryLeaseMs";
 
     private MatchingFields() {
     }

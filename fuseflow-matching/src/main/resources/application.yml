@@ -1,6 +1,23 @@
 spring:
   application:
     name: fuseflow-matching
+  datasource:
+    url: ${FUSEFLOW_DB_URL:jdbc:postgresql://localhost:5432/fuseflow_metadata}
+    username: ${FUSEFLOW_DB_USER:fuseflow}
+    password: ${FUSEFLOW_DB_PASSWORD:fuseflow}
+
+fuseflow:
+  matching:
+    node-id: ${FUSEFLOW_MATCHING_NODE_ID:matching-1}
+    partition-lease-ttl: ${FUSEFLOW_MATCHING_LEASE_TTL:20s}
+    poll-interval: ${FUSEFLOW_MATCHING_POLL_INTERVAL:50ms}
+    tick-interval: ${FUSEFLOW_MATCHING_TICK_INTERVAL:1s}
+    renew-interval: ${FUSEFLOW_MATCHING_RENEW_INTERVAL:5s}
+    workflow-delivery-lease: ${FUSEFLOW_MATCHING_WORKFLOW_DELIVERY_LEASE:15s}
+    activity-delivery-lease: ${FUSEFLOW_MATCHING_ACTIVITY_DELIVERY_LEASE:305s}
+    poller-active-window: ${FUSEFLOW_MATCHING_POLLER_ACTIVE_WINDOW:30s}
+    alert-window: ${FUSEFLOW_MATCHING_ALERT_WINDOW:60s}
+    max-ready-backlog-per-partition: ${FUSEFLOW_MATCHING_MAX_READY_BACKLOG_PER_PARTITION:100000}
 
 server:
   port: 8081

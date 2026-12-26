@@ -5,6 +5,9 @@ import io.fuseflow.history.matching.ActivityTaskRequest;
 import io.fuseflow.history.matching.MatchingFields;
 import io.fuseflow.history.matching.MatchingStub;
 import io.fuseflow.history.matching.WorkflowTaskRequest;
+import io.fuseflow.history.model.PollActivityTaskRequest;
+import io.fuseflow.history.model.PollWorkflowTaskRequest;
+import io.fuseflow.history.model.StickyAttributes;
 import io.fuseflow.history.model.TaskQueueDescription;
 import io.fuseflow.persistence.spi.model.MatchingTask;
 import io.fuseflow.persistence.spi.model.MatchingTask.MatchingTaskKind;
@@ -46,11 +49,21 @@ final class FakeMatchingStub implements MatchingStub {
         payload.put(MatchingFields.TASK_QUEUE, request.queueName());
         payload.put(MatchingFields.SCHEDULED_EVENT_ID, request.scheduledEventId());
         payload.put(MatchingFields.ATTEMPT, request.attempt());
+        payload.put(MatchingFields.STICKY_QUEUE_NAME, request.stickyQueueName());
+        payload.put(
+                MatchingFields.STICKY_SCHEDULE_TO_START_TIMEOUT_MS,
+                request.stickyScheduleToStartTimeoutMs());
+        payload.put(MatchingFields.PREVIOUS_STARTED_EVENT_ID, request.previousStartedEventId());
+        payload.put(MatchingFields.WORKFLOW_TASK_TIMEOUT_MS, request.workflowTaskTimeoutMs());
+        boolean sticky = request.stickyQueueName() != null && !request.stickyQueueName().isBlank();
         MatchingTask task =
                 MatchingTask.builder()
                         .namespaceId(request.namespaceId())
                         .queueName(request.queueName())
-                        .partitionKey("test")
+                        .partitionKey(
+                                sticky
+                                        ? "sticky:" + request.stickyQueueName()
+                                        : "normal:" + Math.floorMod(request.workflowId().hashCode(), 4))
                         .taskId(UUID.randomUUID())
                         .kind(MatchingTaskKind.WORKFLOW)
                         .routingKey(request.workflowId())
@@ -80,11 +93,20 @@ final class FakeMatchingStub implements MatchingStub {
         payload.put(MatchingFields.SCHEDULE_TO_CLOSE_TIMEOUT_MS, request.scheduleToCloseTimeoutMs());
         payload.put(MatchingFields.HEARTBEAT_TIMEOUT_MS, request.heartbeatTimeoutMs());
         payload.put(MatchingFields.RETRY_POLICY_JSON, request.retryPolicyJson());
+        payload.put(
+                MatchingFields.SCHEDULE_TO_START_TIMEOUT_MS,
+                request.scheduleToStartTimeoutMs());
+        payload.put(MatchingFields.IDEMPOTENCY_KEY, request.idempotencyKey());
         MatchingTask task =
                 MatchingTask.builder()
                         .namespaceId(request.namespaceId())
                         .queueName(request.queueName())
-                        .partitionKey("test")
+                        .partitionKey(
+                                "normal:"
+                                        + Math.floorMod(
+                                                (request.runId() + "/" + request.activityId())
+                                                        .hashCode(),
+                                                4))
                         .taskId(UUID.randomUUID())
                         .kind(MatchingTaskKind.ACTIVITY)
                         .routingKey(request.workflowId() + "/" + request.activityId())
@@ -95,24 +117,41 @@ final class FakeMatchingStub implements MatchingStub {
     }
 
     @Override
-    public Optional<MatchingTask> pollWorkflowTask(
-            UUID namespaceId, String queueName, Duration timeout) {
-        return poll(MatchingTaskKind.WORKFLOW);
+    public Optional<MatchingTask> pollWorkflowTask(PollWorkflowTaskRequest request) {
+        StickyAttributes sticky = request.stickyAttributes();
+        String stickyKey = sticky == null ? null : "sticky:" + sticky.taskQueue();
+        String partitionKey =
+                request.partition() == null ? null : "normal:" + request.partition();
+        return poll(MatchingTaskKind.WORKFLOW, stickyKey, partitionKey, request.identity());
     }
 
     @Override
-    public Optional<MatchingTask> pollActivityTask(
-            UUID namespaceId, String queueName, Duration timeout) {
-        return poll(MatchingTaskKind.ACTIVITY);
+    public Optional<MatchingTask> pollActivityTask(PollActivityTaskRequest request) {
+        String partitionKey =
+                request.partition() == null ? null : "normal:" + request.partition();
+        return poll(MatchingTaskKind.ACTIVITY, null, partitionKey, request.identity());
     }
 
-    private Optional<MatchingTask> poll(MatchingTaskKind kind) {
+    private Optional<MatchingTask> poll(
+            MatchingTaskKind kind, String stickyKey, String normalPartition, String identity) {
         LinkedHashMap<UUID, MatchingTask> queue = queues.get(kind);
-        if (queue.isEmpty()) {
-            return Optional.empty();
+        for (Map.Entry<UUID, MatchingTask> entry : new java.util.ArrayList<>(queue.entrySet())) {
+            MatchingTask task = entry.getValue();
+            boolean taskSticky = task.partitionKey().startsWith("sticky:");
+            if (stickyKey == null) {
+                if (taskSticky) {
+                    continue;
+                }
+                if (normalPartition != null && !normalPartition.equals(task.partitionKey())) {
+                    continue;
+                }
+            } else if (!stickyKey.equals(task.partitionKey())) {
+                continue;
+            }
+            queue.remove(entry.getKey());
+            return Optional.of(task);
         }
-        UUID taskId = queue.keySet().iterator().next();
-        return Optional.ofNullable(queue.remove(taskId));
+        return Optional.empty();
     }
 
     @Override

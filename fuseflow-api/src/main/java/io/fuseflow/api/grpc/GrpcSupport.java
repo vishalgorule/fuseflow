@@ -5,6 +5,7 @@ import com.google.protobuf.Timestamp;
 import io.fuseflow.history.error.HistoryException;
 import io.fuseflow.history.error.HistoryException.Code;
 import io.fuseflow.history.json.Json;
+import io.fuseflow.persistence.spi.model.HistoryEvent;
 
 import java.time.Instant;
 import java.util.LinkedHashMap;
@@ -80,5 +81,20 @@ final class GrpcSupport {
 
     static String blankToNull(String value) {
         return value == null || value.isBlank() ? null : value.trim();
+    }
+
+    static ByteString jsonBytes(Object value) {
+        return value == null ? ByteString.EMPTY : ByteString.copyFromUtf8(Json.write(value));
+    }
+
+    static io.fuseflow.api.v1.HistoryEvent event(HistoryEvent event) {
+        return io.fuseflow.api.v1.HistoryEvent.newBuilder()
+                .setEventId(event.eventId())
+                .setEventTime(timestamp(event.eventTime()))
+                .setEventType(event.eventType())
+                .setData(
+                        ByteString.copyFromUtf8(
+                                event.dataJson() == null ? "{}" : event.dataJson()))
+                .build();
     }
 }

@@ -19,6 +19,16 @@ fuseflow:
   history:
     node-id: ${FUSEFLOW_HISTORY_NODE_ID:dev-history-1}
     runtime-enabled: ${FUSEFLOW_HISTORY_RUNTIME_ENABLED:true}
+  matching:
+    node-id: ${FUSEFLOW_MATCHING_NODE_ID:dev-matching-1}
+    runtime-enabled: ${FUSEFLOW_MATCHING_RUNTIME_ENABLED:true}
+    partition-lease-ttl: ${FUSEFLOW_MATCHING_LEASE_TTL:20s}
+    poll-interval: ${FUSEFLOW_MATCHING_POLL_INTERVAL:50ms}
+    tick-interval: ${FUSEFLOW_MATCHING_TICK_INTERVAL:1s}
+    renew-interval: ${FUSEFLOW_MATCHING_RENEW_INTERVAL:5s}
+    poller-active-window: ${FUSEFLOW_MATCHING_POLLER_ACTIVE_WINDOW:30s}
+    alert-window: ${FUSEFLOW_MATCHING_ALERT_WINDOW:60s}
+    max-ready-backlog-per-partition: ${FUSEFLOW_MATCHING_MAX_READY_BACKLOG_PER_PARTITION:100000}
 
 server:
   port: 8080

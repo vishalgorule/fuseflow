@@ -49,7 +49,10 @@ final class ShardTaskProcessor {
                     support.executionStore()
                             .pollShardTasks(
                                     shardId,
-                                    Set.of(ShardTaskKind.TRANSFER, ShardTaskKind.VISIBILITY),
+                                    Set.of(
+                                            ShardTaskKind.TRANSFER,
+                                            ShardTaskKind.VISIBILITY,
+                                            ShardTaskKind.TIMER),
                                     support.now(),
                                     SHARD_TASK_BATCH_SIZE);
         } catch (StoreException.Fenced e) {
@@ -70,6 +73,7 @@ final class ShardTaskProcessor {
             switch (task.kind()) {
                 case TRANSFER -> processTransferTask(task);
                 case VISIBILITY -> upsertVisibility(task);
+                case TIMER -> processTimerTask(task);
                 default -> throw new IllegalStateException(
                         "Unsupported shard task kind: " + task.kind());
             }
@@ -137,15 +141,42 @@ final class ShardTaskProcessor {
     private void processTransferTask(ShardTask task) {
         Map<String, Object> payload = Json.readMap(task.payloadJson());
         switch (task.type()) {
-            case EventTypes.SHARD_TASK_ADD_WORKFLOW_TASK -> support.matching()
-                    .enqueueWorkflowTask(
-                            new WorkflowTaskRequest(
-                                    task.namespaceId(),
-                                    Json.requiredString(payload, HistoryFields.TASK_QUEUE),
-                                    task.workflowId(),
-                                    task.runId(),
-                                    Json.longValue(payload, HistoryFields.SCHEDULED_EVENT_ID, 0),
-                                    Json.intValue(payload, HistoryFields.ATTEMPT, 1)));
+            case EventTypes.SHARD_TASK_ADD_WORKFLOW_TASK -> {
+                String queueName = Json.requiredString(payload, HistoryFields.TASK_QUEUE);
+                long scheduledEventId =
+                        Json.longValue(payload, HistoryFields.SCHEDULED_EVENT_ID, 0);
+                int attempt = Json.intValue(payload, HistoryFields.ATTEMPT, 1);
+                String stickyQueueName =
+                        Json.string(payload, HistoryFields.STICKY_QUEUE_NAME);
+                long stickyTimeoutMs =
+                        Json.longValue(
+                                payload,
+                                HistoryFields.STICKY_SCHEDULE_TO_START_TIMEOUT_MS,
+                                HistorySupport.DEFAULT_STICKY_TIMEOUT_MS);
+                support.matching()
+                        .enqueueWorkflowTask(
+                                new WorkflowTaskRequest(
+                                        task.namespaceId(),
+                                        queueName,
+                                        task.workflowId(),
+                                        task.runId(),
+                                        scheduledEventId,
+                                        attempt,
+                                        stickyQueueName,
+                                        stickyTimeoutMs,
+                                        Json.longValue(
+                                                payload,
+                                                HistoryFields.PREVIOUS_STARTED_EVENT_ID,
+                                                0),
+                                        Json.longValue(
+                                                payload,
+                                                HistoryFields.WORKFLOW_TASK_TIMEOUT_MS,
+                                                HistorySupport.DEFAULT_WORKFLOW_TASK_TIMEOUT_MS)));
+                if (stickyQueueName != null && !stickyQueueName.isBlank()) {
+                    appendStickyScheduleToStartTimer(
+                            task, scheduledEventId, attempt, stickyTimeoutMs);
+                }
+            }
             case EventTypes.SHARD_TASK_ADD_ACTIVITY_TASK -> support.matching()
                     .enqueueActivityTask(
                             new ActivityTaskRequest(
@@ -166,9 +197,65 @@ final class ShardTaskProcessor {
                                     Json.longValue(
                                             payload, HistoryFields.SCHEDULE_TO_CLOSE_TIMEOUT_MS, 0),
                                     Json.longValue(payload, HistoryFields.HEARTBEAT_TIMEOUT_MS, 0),
-                                    Json.string(payload, HistoryFields.RETRY_POLICY_JSON)));
+                                    Json.string(payload, HistoryFields.RETRY_POLICY_JSON),
+                                    Json.longValue(
+                                            payload,
+                                            HistoryFields.SCHEDULE_TO_START_TIMEOUT_MS,
+                                            0),
+                                    Json.string(payload, HistoryFields.IDEMPOTENCY_KEY)));
             default -> throw new IllegalStateException("Unknown transfer task type: " + task.type());
         }
+    }
+
+    private void processTimerTask(ShardTask task) {
+        switch (task.type()) {
+            case EventTypes.SHARD_TASK_WORKFLOW_TASK_TIMEOUT ->
+                    workflowTasks().handleStartToCloseTimeoutTimer(task);
+            case EventTypes.SHARD_TASK_STICKY_TIMEOUT ->
+                    workflowTasks().handleStickyTimeoutTimer(task);
+            case EventTypes.SHARD_TASK_ACTIVITY_TIMEOUT ->
+                    activityTasks().handleTimeoutTimer(task);
+            case EventTypes.SHARD_TASK_ACTIVITY_RETRY ->
+                    activityTasks().handleRetryTimer(task);
+            default -> throw new IllegalStateException("Unknown timer task type: " + task.type());
+        }
+    }
+
+    private void appendStickyScheduleToStartTimer(
+            ShardTask transfer, long scheduledEventId, int attempt, long stickyTimeoutMs) {
+        Instant now = support.now();
+        Map<String, Object> timerPayload = new java.util.LinkedHashMap<>();
+        timerPayload.put(HistoryFields.SCHEDULED_EVENT_ID, scheduledEventId);
+        timerPayload.put(HistoryFields.ATTEMPT, attempt);
+        timerPayload.put(HistoryFields.TIMEOUT_TYPE, EventTypes.TIMEOUT_SCHEDULE_TO_START);
+        ShardTask timer =
+                ShardTask.builder()
+                        .shardId(transfer.shardId())
+                        .kind(ShardTaskKind.TIMER)
+                        .type(EventTypes.SHARD_TASK_STICKY_TIMEOUT)
+                        .namespaceId(transfer.namespaceId())
+                        .workflowId(transfer.workflowId())
+                        .runId(transfer.runId())
+                        .visibilityTime(now.plusMillis(stickyTimeoutMs))
+                        .payloadJson(Json.write(timerPayload))
+                        .createdAt(now)
+                        .dedupeKey(
+                                "timer:wf:sticky:"
+                                        + transfer.runId()
+                                        + ":"
+                                        + scheduledEventId
+                                        + ":"
+                                        + attempt)
+                        .build();
+        support.executionStore().appendShardTasks(transfer.shardId(), List.of(timer));
+    }
+
+    private WorkflowTaskHandler workflowTasks() {
+        return new WorkflowTaskHandler(support);
+    }
+
+    private ActivityTaskHandler activityTasks() {
+        return new ActivityTaskHandler(support);
     }
 
     private void upsertVisibility(ShardTask task) {

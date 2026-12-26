@@ -22,5 +22,43 @@ public record PolledWorkflowTask(
         long previousStartedEventId,
         Instant scheduledTime,
         Instant startedTime,
-        List<HistoryEvent> history) {
+        List<HistoryEvent> history,
+        boolean sticky,
+        String stickyQueueName,
+        long historyLength,
+        String nextPageToken) {
+
+    public PolledWorkflowTask(
+            String taskToken,
+            UUID namespaceId,
+            String workflowId,
+            UUID runId,
+            String workflowType,
+            String taskQueue,
+            long scheduledEventId,
+            long startedEventId,
+            int attempt,
+            long previousStartedEventId,
+            Instant scheduledTime,
+            Instant startedTime,
+            List<HistoryEvent> history) {
+        this(
+                taskToken,
+                namespaceId,
+                workflowId,
+                runId,
+                workflowType,
+                taskQueue,
+                scheduledEventId,
+                startedEventId,
+                attempt,
+                previousStartedEventId,
+                scheduledTime,
+                startedTime,
+                history,
+                false,
+                null,
+                history == null ? 0 : history.size(),
+                null);
+    }
 }

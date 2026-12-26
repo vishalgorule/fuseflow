@@ -4,8 +4,11 @@ import io.fuseflow.history.error.HistoryException;
 import io.fuseflow.history.error.HistoryException.Code;
 import io.fuseflow.history.json.Json;
 import io.fuseflow.history.matching.MatchingFields;
+import io.fuseflow.history.model.PollWorkflowTaskRequest;
 import io.fuseflow.history.model.PolledWorkflowTask;
+import io.fuseflow.history.model.StickyAttributes;
 import io.fuseflow.history.model.WorkflowCommand;
+import io.fuseflow.history.model.WorkflowHistory;
 import io.fuseflow.persistence.spi.model.ExecutionRecord;
 import io.fuseflow.persistence.spi.model.ExecutionSnapshot;
 import io.fuseflow.persistence.spi.model.ExecutionUpdateRequest;
@@ -26,9 +29,13 @@ import java.util.UUID;
 
 /**
  * Workflow task lifecycle: poll leases a workflow task and records its start, completion applies the
- * worker commands, and failure reschedules the task.
+ * worker commands, failure reschedules the task, and timers handle sticky schedule-to-start and
+ * start-to-close timeouts.
  */
 final class WorkflowTaskHandler {
+
+    static final long MAX_HISTORY_PAGE_BYTES = 1_000_000;
+    static final int MAX_HISTORY_PAGE_EVENTS = 1_000;
 
     private final HistorySupport support;
 
@@ -38,12 +45,28 @@ final class WorkflowTaskHandler {
 
     Optional<PolledWorkflowTask> poll(
             UUID namespaceId, String taskQueue, String identity, Duration timeout) {
-        HistorySupport.requireText(taskQueue, "taskQueue");
-        long deadlineNanos = HistorySupport.deadlineNanos(timeout);
+        return poll(
+                new PollWorkflowTaskRequest(
+                        namespaceId, taskQueue, null, identity, null, null, false, timeout));
+    }
+
+    Optional<PolledWorkflowTask> poll(PollWorkflowTaskRequest request) {
+        HistorySupport.requireText(request.taskQueue(), "taskQueue");
+        HistorySupport.requireText(request.identity(), "identity");
+        long deadlineNanos = HistorySupport.deadlineNanos(request.timeout());
         while (true) {
             Duration remaining = HistorySupport.remaining(deadlineNanos);
-            Optional<MatchingTask> polled =
-                    support.matching().pollWorkflowTask(namespaceId, taskQueue, remaining);
+            PollWorkflowTaskRequest pollRequest =
+                    new PollWorkflowTaskRequest(
+                            request.namespaceId(),
+                            request.taskQueue(),
+                            request.partition(),
+                            request.identity(),
+                            request.buildId(),
+                            request.stickyAttributes(),
+                            request.queryOnly(),
+                            remaining);
+            Optional<MatchingTask> polled = support.matching().pollWorkflowTask(pollRequest);
             if (polled.isEmpty()) {
                 return Optional.empty();
             }
@@ -54,11 +77,11 @@ final class WorkflowTaskHandler {
             long scheduledEventId =
                     Json.longValue(payload, MatchingFields.SCHEDULED_EVENT_ID, 0);
             int attempt = Json.intValue(payload, MatchingFields.ATTEMPT, 1);
-            int shardId = support.shardIdFor(namespaceId, workflowId);
+            int shardId = support.shardIdFor(request.namespaceId(), workflowId);
             long rangeId = support.ensureOwned(shardId);
             LoadedExecution loaded;
             try {
-                loaded = support.load(shardId, namespaceId, workflowId, runId);
+                loaded = support.load(shardId, request.namespaceId(), workflowId, runId);
             } catch (HistoryException e) {
                 support.matching().ack(task);
                 continue;
@@ -84,39 +107,86 @@ final class WorkflowTaskHandler {
                 long nextEventId = execution.nextEventId();
                 Map<String, Object> data = new LinkedHashMap<>();
                 data.put(HistoryFields.SCHEDULED_EVENT_ID, scheduledEventId);
-                data.put(HistoryFields.IDENTITY, identity);
+                data.put(HistoryFields.IDENTITY, request.identity());
                 data.put(HistoryFields.ATTEMPT, attempt);
                 data.put(HistoryFields.STARTED_TIME, now.toString());
+                data.put(HistoryFields.MATCHING_TASK_ID, task.taskId().toString());
+                data.put(HistoryFields.QUEUE_NAME, task.queueName());
+                data.put(HistoryFields.PARTITION_KEY, task.partitionKey());
+                if (request.buildId() != null) {
+                    data.put(HistoryFields.BUILD_ID, request.buildId());
+                }
                 HistoryEvent started =
                         new HistoryEvent(
                                 nextEventId, now, EventTypes.WORKFLOW_TASK_STARTED, Json.write(data));
                 state.apply(started);
+                List<ShardTask> tasks = new ArrayList<>();
+                tasks.add(
+                        HistorySupport.replicationTask(
+                                execution, List.of(started), now));
+                long timeoutMs = state.workflowTaskTimeoutMs();
+                if (timeoutMs <= 0) {
+                    timeoutMs = HistorySupport.DEFAULT_WORKFLOW_TASK_TIMEOUT_MS;
+                }
+                Map<String, Object> timerPayload = new LinkedHashMap<>();
+                timerPayload.put(HistoryFields.SCHEDULED_EVENT_ID, scheduledEventId);
+                timerPayload.put(HistoryFields.STARTED_EVENT_ID, nextEventId);
+                timerPayload.put(HistoryFields.ATTEMPT, attempt);
+                timerPayload.put(HistoryFields.TIMEOUT_TYPE, EventTypes.TIMEOUT_START_TO_CLOSE);
+                tasks.add(
+                        HistorySupport.timerTask(
+                                execution,
+                                EventTypes.SHARD_TASK_WORKFLOW_TASK_TIMEOUT,
+                                now.plusMillis(timeoutMs),
+                                now,
+                                "timer:wf:s2c:"
+                                        + runId
+                                        + ":"
+                                        + scheduledEventId
+                                        + ":"
+                                        + attempt,
+                                timerPayload));
                 ExecutionUpdateRequest update =
                         support.updateBuilder(shardId, rangeId, execution)
                                 .events(List.of(started))
-                                .tasks(
-                                        List.of(
-                                                HistorySupport.replicationTask(
-                                                        execution, List.of(started), now)))
+                                .tasks(tasks)
                                 .snapshot(new ExecutionSnapshot(nextEventId, state.toSnapshotJson(), now))
                                 .build();
                 support.apply(update);
                 startedEventId = nextEventId;
             }
+            long totalEvents = Math.max(startedEventId, execution.nextEventId() - 1);
+            boolean sticky = open.sticky() || isStickyPartition(task.partitionKey());
+            long previousStartedEventId = sticky ? open.previousStartedEventId() : 0;
+            long fromEventId = sticky && previousStartedEventId > 0 ? previousStartedEventId + 1 : 1;
             List<HistoryEvent> history =
                     support.executionStore()
                             .getHistory(
                                     shardId,
-                                    namespaceId,
+                                    request.namespaceId(),
                                     workflowId,
                                     runId,
-                                    1,
+                                    fromEventId,
                                     Long.MAX_VALUE,
-                                    Integer.MAX_VALUE);
+                                    (int) MAX_HISTORY_PAGE_BYTES);
+            if (history.size() > MAX_HISTORY_PAGE_EVENTS) {
+                history = new ArrayList<>(history.subList(0, MAX_HISTORY_PAGE_EVENTS));
+            }
+            String nextPageToken = null;
+            if (!history.isEmpty()) {
+                long lastFetchedId = history.get(history.size() - 1).eventId();
+                if (lastFetchedId < totalEvents) {
+                    nextPageToken = String.valueOf(lastFetchedId + 1);
+                }
+            }
+            String stickyQueueName =
+                    open.stickyQueueName() != null
+                            ? open.stickyQueueName()
+                            : Json.string(payload, MatchingFields.STICKY_QUEUE_NAME);
             TaskToken token =
                     new TaskToken(
                             TaskToken.KIND_WORKFLOW_TASK,
-                            namespaceId,
+                            request.namespaceId(),
                             workflowId,
                             runId,
                             scheduledEventId,
@@ -130,22 +200,74 @@ final class WorkflowTaskHandler {
             return Optional.of(
                     new PolledWorkflowTask(
                             token.encode(),
-                            namespaceId,
+                            request.namespaceId(),
                             workflowId,
                             runId,
                             execution.workflowType(),
-                            taskQueue,
+                            execution.taskQueue(),
                             scheduledEventId,
                             startedEventId,
                             attempt,
-                            0,
+                            previousStartedEventId,
                             task.createdAt(),
                             startedTime,
-                            history));
+                            history,
+                            sticky,
+                            stickyQueueName,
+                            totalEvents,
+                            nextPageToken));
         }
     }
 
+    WorkflowHistory historyForTask(String taskToken, String nextPageToken) {
+        TaskToken token = decodeWorkflowToken(taskToken);
+        TaskContext context = loadTaskContext(token);
+        int shardId = context.shardId();
+        ExecutionRecord execution = context.execution();
+        long from = 1;
+        if (nextPageToken != null && !nextPageToken.isBlank()) {
+            try {
+                from = Long.parseLong(nextPageToken);
+            } catch (NumberFormatException e) {
+                throw new HistoryException(Code.INVALID_ARGUMENT, "Invalid history page token");
+            }
+        }
+        long totalEvents = Math.max(0, execution.nextEventId() - 1);
+        if (from > totalEvents) {
+            return new WorkflowHistory(List.of(), null);
+        }
+        List<HistoryEvent> history =
+                support.executionStore()
+                        .getHistory(
+                                shardId,
+                                token.namespaceId(),
+                                token.workflowId(),
+                                token.runId(),
+                                from,
+                                Long.MAX_VALUE,
+                                (int) MAX_HISTORY_PAGE_BYTES);
+        if (history.size() > MAX_HISTORY_PAGE_EVENTS) {
+            history = new ArrayList<>(history.subList(0, MAX_HISTORY_PAGE_EVENTS));
+        }
+        String next = null;
+        if (!history.isEmpty()) {
+            long last = history.get(history.size() - 1).eventId();
+            if (last < totalEvents) {
+                next = String.valueOf(last + 1);
+            }
+        }
+        return new WorkflowHistory(history, next);
+    }
+
     void respondCompleted(String taskToken, List<WorkflowCommand> commands, String identity) {
+        respondCompleted(taskToken, commands, identity, null);
+    }
+
+    void respondCompleted(
+            String taskToken,
+            List<WorkflowCommand> commands,
+            String identity,
+            StickyAttributes stickyAttributes) {
         TaskToken token = decodeWorkflowToken(taskToken);
         List<WorkflowCommand> safeCommands = commands == null ? List.of() : commands;
         WorkflowCommandProcessor.validate(safeCommands);
@@ -187,10 +309,18 @@ final class WorkflowTaskHandler {
             tasks.add(
                     HistorySupport.visibilityCloseTask(
                             execution, now, HistorySupport.lastEventId(events)));
-        } else if (unreadEvents) {
-            tasks.addAll(
-                    WorkflowTaskScheduler.scheduleIfAbsent(
-                            context.shardId(), execution, state, events, now));
+        } else {
+            if (stickyAttributes != null) {
+                state.setStickyHint(
+                        stickyAttributes.taskQueue(), stickyAttributes.scheduleToStartTimeoutMs());
+            } else {
+                state.clearStickyHint();
+            }
+            if (unreadEvents) {
+                tasks.addAll(
+                        WorkflowTaskScheduler.scheduleIfAbsent(
+                                context.shardId(), execution, state, events, now));
+            }
         }
 
         tasks.add(HistorySupport.replicationTask(execution, events, now));
@@ -215,11 +345,11 @@ final class WorkflowTaskHandler {
         Instant now = support.now();
         List<HistoryEvent> events = new ArrayList<>();
 
+        String effectiveCause = cause == null ? "UNHANDLED_FAILURE" : cause;
         Map<String, Object> failedData = new LinkedHashMap<>();
         failedData.put(HistoryFields.SCHEDULED_EVENT_ID, token.scheduledEventId());
         failedData.put(HistoryFields.STARTED_EVENT_ID, token.startedEventId());
-        failedData.put(
-                HistoryFields.CAUSE, cause == null ? "UNHANDLED_FAILURE" : cause);
+        failedData.put(HistoryFields.CAUSE, effectiveCause);
         failedData.put(HistoryFields.FAILURE, failure);
         failedData.put(HistoryFields.IDENTITY, identity);
         HistoryEvent failed =
@@ -230,12 +360,25 @@ final class WorkflowTaskHandler {
                         Json.write(failedData));
         events.add(failed);
         state.apply(failed);
+        state.clearStickyHint();
 
         int nextAttempt = token.attempt() + 1;
+        Instant eligibleAt;
+        if ("STICKY_STATE_MISSING".equals(effectiveCause)) {
+            eligibleAt = now;
+        } else {
+            eligibleAt = now.plusMillis(HistorySupport.workflowTaskRetryDelayMs(token.attempt()));
+        }
         List<ShardTask> tasks =
                 new ArrayList<>(
                         WorkflowTaskScheduler.scheduleNext(
-                                context.shardId(), execution, state, events, now, nextAttempt));
+                                context.shardId(),
+                                execution,
+                                state,
+                                events,
+                                now,
+                                nextAttempt,
+                                eligibleAt));
         tasks.add(HistorySupport.replicationTask(execution, events, now));
         long lastEventId = HistorySupport.lastEventId(events);
         ExecutionUpdateRequest update =
@@ -246,6 +389,149 @@ final class WorkflowTaskHandler {
                         .build();
         support.apply(update);
         support.ackMatchingTask(token, MatchingTaskKind.WORKFLOW);
+    }
+
+    /** Handles the sticky schedule-to-start timeout timer. */
+    void handleStickyTimeoutTimer(ShardTask task) {
+        Map<String, Object> payload = Json.readMap(task.payloadJson());
+        long scheduledEventId = Json.longValue(payload, HistoryFields.SCHEDULED_EVENT_ID, 0);
+        int attempt = Json.intValue(payload, HistoryFields.ATTEMPT, 1);
+        int shardId = support.shardIdFor(task.namespaceId(), task.workflowId());
+        long rangeId = support.ensureOwned(shardId);
+        LoadedExecution loaded =
+                support.load(shardId, task.namespaceId(), task.workflowId(), task.runId());
+        ExecutionRecord execution = loaded.execution();
+        if (execution.status() != WorkflowStatus.RUNNING) {
+            return;
+        }
+        WorkflowState state = loaded.state();
+        WorkflowState.OpenWorkflowTask open = state.openWorkflowTask();
+        if (open == null
+                || open.started()
+                || !open.sticky()
+                || open.scheduledEventId() != scheduledEventId
+                || open.attempt() != attempt) {
+            return;
+        }
+        Instant now = support.now();
+        List<HistoryEvent> events = new ArrayList<>();
+        Map<String, Object> timedOutData = new LinkedHashMap<>();
+        timedOutData.put(HistoryFields.SCHEDULED_EVENT_ID, scheduledEventId);
+        timedOutData.put(HistoryFields.ATTEMPT, attempt);
+        timedOutData.put(HistoryFields.TIMEOUT_TYPE, EventTypes.TIMEOUT_SCHEDULE_TO_START);
+        HistoryEvent timedOut =
+                new HistoryEvent(
+                        execution.nextEventId(),
+                        now,
+                        EventTypes.WORKFLOW_TASK_TIMED_OUT,
+                        Json.write(timedOutData));
+        events.add(timedOut);
+        state.apply(timedOut);
+
+        String stickyQueue = open.stickyQueueName();
+        if (stickyQueue != null && !stickyQueue.isBlank()) {
+            support.ackMatchingTask(
+                    task.namespaceId(),
+                    task.workflowId(),
+                    HistorySupport.workflowTaskId(task.runId(), scheduledEventId, attempt),
+                    execution.taskQueue(),
+                    "sticky:" + stickyQueue,
+                    MatchingTaskKind.WORKFLOW);
+        }
+        state.clearStickyHint();
+        List<ShardTask> tasks =
+                new ArrayList<>(
+                        WorkflowTaskScheduler.scheduleNext(
+                                shardId,
+                                execution,
+                                state,
+                                events,
+                                now,
+                                attempt + 1,
+                                now));
+        tasks.add(HistorySupport.replicationTask(execution, events, now));
+        long lastEventId = HistorySupport.lastEventId(events);
+        ExecutionUpdateRequest update =
+                support.updateBuilder(shardId, rangeId, execution)
+                        .events(events)
+                        .tasks(tasks)
+                        .snapshot(new ExecutionSnapshot(lastEventId, state.toSnapshotJson(), now))
+                        .build();
+        support.apply(update);
+    }
+
+    /** Handles the workflow task start-to-close timeout timer. */
+    void handleStartToCloseTimeoutTimer(ShardTask task) {
+        Map<String, Object> payload = Json.readMap(task.payloadJson());
+        long scheduledEventId = Json.longValue(payload, HistoryFields.SCHEDULED_EVENT_ID, 0);
+        long startedEventId = Json.longValue(payload, HistoryFields.STARTED_EVENT_ID, 0);
+        int attempt = Json.intValue(payload, HistoryFields.ATTEMPT, 1);
+        int shardId = support.shardIdFor(task.namespaceId(), task.workflowId());
+        long rangeId = support.ensureOwned(shardId);
+        LoadedExecution loaded =
+                support.load(shardId, task.namespaceId(), task.workflowId(), task.runId());
+        ExecutionRecord execution = loaded.execution();
+        if (execution.status() != WorkflowStatus.RUNNING) {
+            return;
+        }
+        WorkflowState state = loaded.state();
+        WorkflowState.OpenWorkflowTask open = state.openWorkflowTask();
+        if (open == null
+                || !open.started()
+                || open.scheduledEventId() != scheduledEventId
+                || open.attempt() != attempt
+                || open.startedEventId() != startedEventId) {
+            return;
+        }
+        Instant now = support.now();
+        List<HistoryEvent> events = new ArrayList<>();
+        Map<String, Object> timedOutData = new LinkedHashMap<>();
+        timedOutData.put(HistoryFields.SCHEDULED_EVENT_ID, scheduledEventId);
+        timedOutData.put(HistoryFields.STARTED_EVENT_ID, startedEventId);
+        timedOutData.put(HistoryFields.ATTEMPT, attempt);
+        timedOutData.put(HistoryFields.TIMEOUT_TYPE, EventTypes.TIMEOUT_START_TO_CLOSE);
+        HistoryEvent timedOut =
+                new HistoryEvent(
+                        execution.nextEventId(),
+                        now,
+                        EventTypes.WORKFLOW_TASK_TIMED_OUT,
+                        Json.write(timedOutData));
+        events.add(timedOut);
+        state.apply(timedOut);
+
+        support.ackMatchingTask(
+                task.namespaceId(),
+                task.workflowId(),
+                open.matchingTaskId(),
+                open.queueName(),
+                open.partitionKey(),
+                MatchingTaskKind.WORKFLOW);
+        state.clearStickyHint();
+        Instant eligibleAt =
+                now.plusMillis(HistorySupport.workflowTaskRetryDelayMs(attempt));
+        List<ShardTask> tasks =
+                new ArrayList<>(
+                        WorkflowTaskScheduler.scheduleNext(
+                                shardId,
+                                execution,
+                                state,
+                                events,
+                                now,
+                                attempt + 1,
+                                eligibleAt));
+        tasks.add(HistorySupport.replicationTask(execution, events, now));
+        long lastEventId = HistorySupport.lastEventId(events);
+        ExecutionUpdateRequest update =
+                support.updateBuilder(shardId, rangeId, execution)
+                        .events(events)
+                        .tasks(tasks)
+                        .snapshot(new ExecutionSnapshot(lastEventId, state.toSnapshotJson(), now))
+                        .build();
+        support.apply(update);
+    }
+
+    private static boolean isStickyPartition(String partitionKey) {
+        return partitionKey != null && partitionKey.startsWith("sticky:");
     }
 
     private TaskContext loadTaskContext(TaskToken token) {

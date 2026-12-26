@@ -1,15 +1,16 @@
 package io.fuseflow.history.matching;
 
+import io.fuseflow.history.model.PollActivityTaskRequest;
+import io.fuseflow.history.model.PollWorkflowTaskRequest;
 import io.fuseflow.history.model.TaskQueueDescription;
 import io.fuseflow.persistence.spi.model.MatchingTask;
 
-import java.time.Duration;
 import java.util.Optional;
 import java.util.UUID;
 
 /**
- * Temporary matching boundary for M2. A real matching service replaces this in M3 with the same
- * task payloads.
+ * Matching boundary used by the history core. The matching service implements this with durable
+ * task partitions, ownership leases, long poll, and dispatch.
  */
 public interface MatchingStub {
 
@@ -17,9 +18,9 @@ public interface MatchingStub {
 
     void enqueueActivityTask(ActivityTaskRequest request);
 
-    Optional<MatchingTask> pollWorkflowTask(UUID namespaceId, String queueName, Duration timeout);
+    Optional<MatchingTask> pollWorkflowTask(PollWorkflowTaskRequest request);
 
-    Optional<MatchingTask> pollActivityTask(UUID namespaceId, String queueName, Duration timeout);
+    Optional<MatchingTask> pollActivityTask(PollActivityTaskRequest request);
 
     void ack(MatchingTask task);
 

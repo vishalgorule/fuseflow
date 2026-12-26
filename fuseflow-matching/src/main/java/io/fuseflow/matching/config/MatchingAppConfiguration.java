@@ -1,0 +1,74 @@
+package io.fuseflow.matching.config;
+
+import io.fuseflow.matching.engine.MatchingEngine;
+import io.fuseflow.matching.engine.MatchingRuntime;
+import io.fuseflow.persistence.postgres.PostgresMetadataStore;
+import io.fuseflow.persistence.postgres.PostgresTaskStore;
+import io.fuseflow.persistence.spi.MetadataStore;
+import io.fuseflow.persistence.spi.TaskStore;
+
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+
+import javax.sql.DataSource;
+import java.time.Clock;
+import java.time.Duration;
+
+/**
+ * Wires the standalone matching service to the Postgres task and metadata stores.
+ */
+@Configuration
+public class MatchingAppConfiguration {
+
+    @Bean
+    public Clock clock() {
+        return Clock.systemUTC();
+    }
+
+    @Bean
+    public MetadataStore metadataStore(DataSource dataSource) {
+        return new PostgresMetadataStore(dataSource);
+    }
+
+    @Bean
+    public TaskStore taskStore(DataSource dataSource) {
+        return new PostgresTaskStore(dataSource);
+    }
+
+    @Bean
+    public MatchingEngine matchingEngine(
+            TaskStore taskStore,
+            MetadataStore metadataStore,
+            Clock clock,
+            @Value("${fuseflow.matching.node-id:matching-1}") String nodeId,
+            @Value("${fuseflow.matching.partition-lease-ttl:20s}") Duration partitionLeaseTtl,
+            @Value("${fuseflow.matching.poll-interval:50ms}") Duration pollInterval,
+            @Value("${fuseflow.matching.workflow-delivery-lease:15s}") Duration workflowDeliveryLease,
+            @Value("${fuseflow.matching.activity-delivery-lease:305s}") Duration activityDeliveryLease,
+            @Value("${fuseflow.matching.poller-active-window:30s}") Duration pollerActiveWindow,
+            @Value("${fuseflow.matching.alert-window:60s}") Duration alertWindow,
+            @Value("${fuseflow.matching.max-ready-backlog-per-partition:100000}")
+                    long maxReadyBacklogPerPartition) {
+        return new MatchingEngine(
+                taskStore,
+                metadataStore,
+                clock,
+                nodeId,
+                partitionLeaseTtl,
+                pollInterval,
+                workflowDeliveryLease,
+                activityDeliveryLease,
+                pollerActiveWindow,
+                alertWindow,
+                maxReadyBacklogPerPartition);
+    }
+
+    @Bean(initMethod = "start", destroyMethod = "close")
+    public MatchingRuntime matchingRuntime(
+            MatchingEngine engine,
+            @Value("${fuseflow.matching.tick-interval:1s}") Duration tickInterval,
+            @Value("${fuseflow.matching.renew-interval:5s}") Duration renewInterval) {
+        return new MatchingRuntime(engine, tickInterval, renewInterval);
+    }
+}

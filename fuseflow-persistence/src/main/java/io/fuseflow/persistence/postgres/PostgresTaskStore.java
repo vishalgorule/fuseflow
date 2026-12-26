@@ -174,9 +174,10 @@ public final class PostgresTaskStore implements TaskStore {
     }
 
     @Override
-    public void enqueue(MatchingTask task) {
+    public void enqueue(MatchingTask task, long rangeId) {
         tx.execute(
                 status -> {
+                    fence(task.namespaceId(), task.queueName(), task.partitionKey(), rangeId);
                     String existsSql =
                             "SELECT 1 FROM "
                                     + schema
@@ -241,6 +242,8 @@ public final class PostgresTaskStore implements TaskStore {
             UUID namespaceId,
             String queueName,
             String partitionKey,
+            long rangeId,
+            MatchingTaskKind kind,
             int maxCount,
             Duration deliveryLease) {
         if (maxCount < 1) {
@@ -248,27 +251,34 @@ public final class PostgresTaskStore implements TaskStore {
         }
         return tx.execute(
                 status -> {
+                    fence(namespaceId, queueName, partitionKey, rangeId);
                     String selectSql =
                             "SELECT * FROM "
                                     + schema
                                     + ".matching_tasks WHERE namespace_id = :namespaceId"
                                     + " AND queue_name = :queueName AND partition_key = :partitionKey"
-                                    + " AND state = 'READY' ORDER BY created_at, task_id LIMIT :maxCount"
+                                    + " AND state = 'READY'"
+                                    + (kind == null ? "" : " AND task_kind = :taskKind")
+                                    + " ORDER BY created_at, task_id LIMIT :maxCount"
                                     + " FOR UPDATE SKIP LOCKED";
-                    List<MatchingTask> selected =
+                    JdbcClient.StatementSpec select =
                             jdbc.sql(selectSql)
                                     .param("namespaceId", namespaceId)
                                     .param("queueName", queueName)
                                     .param("partitionKey", partitionKey)
-                                    .param("maxCount", maxCount)
-                                    .query((rs, rowNum) -> mapTask(rs))
-                                    .list();
+                                    .param("maxCount", maxCount);
+                    if (kind != null) {
+                        select = select.param("taskKind", kind.name());
+                    }
+                    List<MatchingTask> selected =
+                            select.query((rs, rowNum) -> mapTask(rs)).list();
                     String updateSql =
                             "UPDATE "
                                     + schema
                                     + ".matching_tasks SET state = 'DISPATCHED',"
                                     + " delivery_lease_expires_at = now()"
-                                    + " + (:leaseMillis * interval '1 millisecond')"
+                                    + " + (COALESCE((payload->>'deliveryLeaseMs')::bigint, :leaseMillis)"
+                                    + " * interval '1 millisecond')"
                                     + " WHERE namespace_id = :namespaceId AND queue_name = :queueName"
                                     + " AND partition_key = :partitionKey AND task_id = :taskId"
                                     + " RETURNING delivery_lease_expires_at";
@@ -301,9 +311,11 @@ public final class PostgresTaskStore implements TaskStore {
     }
 
     @Override
-    public boolean ack(UUID namespaceId, String queueName, String partitionKey, UUID taskId) {
+    public boolean ack(
+            UUID namespaceId, String queueName, String partitionKey, UUID taskId, long rangeId) {
         return tx.execute(
                 status -> {
+                    fence(namespaceId, queueName, partitionKey, rangeId);
                     String sql =
                             "DELETE FROM "
                                     + schema
@@ -322,9 +334,10 @@ public final class PostgresTaskStore implements TaskStore {
 
     @Override
     public int expireDispatched(
-            UUID namespaceId, String queueName, String partitionKey, Instant now) {
+            UUID namespaceId, String queueName, String partitionKey, long rangeId, Instant now) {
         return tx.execute(
                 status -> {
+                    fence(namespaceId, queueName, partitionKey, rangeId);
                     String sql =
                             "UPDATE "
                                     + schema
@@ -365,6 +378,79 @@ public final class PostgresTaskStore implements TaskStore {
                                                     instant(rs, "oldest_ready")))
                             .single();
                 });
+    }
+
+    @Override
+    public List<Partition> listPartitions(UUID namespaceId, String queueName) {
+        return tx.execute(
+                status ->
+                        jdbc.sql(
+                                        "SELECT * FROM "
+                                                + schema
+                                                + ".queue_partitions WHERE namespace_id = :namespaceId"
+                                                + " AND queue_name = :queueName ORDER BY partition_key")
+                                .param("namespaceId", namespaceId)
+                                .param("queueName", queueName)
+                                .query((rs, rowNum) -> mapPartition(rs))
+                                .list());
+    }
+
+    @Override
+    public boolean deletePartition(
+            UUID namespaceId, String queueName, String partitionKey, long rangeId) {
+        return tx.execute(
+                status -> {
+                    fence(namespaceId, queueName, partitionKey, rangeId);
+                    jdbc.sql(
+                                    "DELETE FROM "
+                                            + schema
+                                            + ".matching_tasks WHERE namespace_id = :namespaceId"
+                                            + " AND queue_name = :queueName AND partition_key = :partitionKey")
+                            .param("namespaceId", namespaceId)
+                            .param("queueName", queueName)
+                            .param("partitionKey", partitionKey)
+                            .update();
+                    return jdbc.sql(
+                                    "DELETE FROM "
+                                            + schema
+                                            + ".queue_partitions WHERE namespace_id = :namespaceId"
+                                            + " AND queue_name = :queueName AND partition_key = :partitionKey"
+                                            + " AND owner_id IS NOT NULL AND range_id = :rangeId")
+                            .param("namespaceId", namespaceId)
+                            .param("queueName", queueName)
+                            .param("partitionKey", partitionKey)
+                            .param("rangeId", rangeId)
+                            .update()
+                            > 0;
+                });
+    }
+
+    private void fence(
+            UUID namespaceId, String queueName, String partitionKey, long rangeId) {
+        Long current =
+                jdbc.sql(
+                                "SELECT range_id FROM "
+                                        + schema
+                                        + ".queue_partitions WHERE namespace_id = :namespaceId"
+                                        + " AND queue_name = :queueName AND partition_key = :partitionKey"
+                                        + " AND owner_id IS NOT NULL FOR UPDATE")
+                        .param("namespaceId", namespaceId)
+                        .param("queueName", queueName)
+                        .param("partitionKey", partitionKey)
+                        .query((rs, rowNum) -> rs.getLong(1))
+                        .optional()
+                        .orElse(null);
+        if (current == null || current != rangeId) {
+            throw new StoreException.Fenced(
+                    "Stale partition range id for "
+                            + queueName
+                            + "/"
+                            + partitionKey
+                            + ": "
+                            + rangeId
+                            + " vs "
+                            + current);
+        }
     }
 
     private Partition findPartition(UUID namespaceId, String queueName, String partitionKey) {

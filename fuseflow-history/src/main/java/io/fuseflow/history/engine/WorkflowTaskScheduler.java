@@ -38,11 +38,31 @@ final class WorkflowTaskScheduler {
             List<HistoryEvent> events,
             Instant now,
             int attempt) {
+        return scheduleNext(shardId, execution, state, events, now, attempt, now);
+    }
+
+    static List<ShardTask> scheduleNext(
+            int shardId,
+            ExecutionRecord execution,
+            WorkflowState state,
+            List<HistoryEvent> events,
+            Instant now,
+            int attempt,
+            Instant eligibleAt) {
         long nextEventId = HistorySupport.lastEventId(events) + 1;
+        boolean sticky = state.hasStickyHint();
+        String stickyQueueName = sticky ? state.stickyQueueName() : null;
+        long stickyTimeoutMs =
+                sticky ? state.stickyTimeoutMs() : HistorySupport.DEFAULT_STICKY_TIMEOUT_MS;
+        long previousStartedEventId = sticky ? state.lastStartedEventId() : 0;
         Map<String, Object> scheduledData = new LinkedHashMap<>();
         scheduledData.put(HistoryFields.TASK_QUEUE, execution.taskQueue());
         scheduledData.put(HistoryFields.ATTEMPT, attempt);
         scheduledData.put(HistoryFields.SCHEDULED_TIME, now.toString());
+        scheduledData.put(HistoryFields.STICKY, sticky);
+        scheduledData.put(HistoryFields.STICKY_QUEUE_NAME, stickyQueueName);
+        scheduledData.put(HistoryFields.STICKY_SCHEDULE_TO_START_TIMEOUT_MS, stickyTimeoutMs);
+        scheduledData.put(HistoryFields.PREVIOUS_STARTED_EVENT_ID, previousStartedEventId);
         HistoryEvent scheduled =
                 new HistoryEvent(
                         nextEventId,
@@ -59,6 +79,11 @@ final class WorkflowTaskScheduler {
         payload.put(HistoryFields.TASK_QUEUE, execution.taskQueue());
         payload.put(HistoryFields.SCHEDULED_EVENT_ID, scheduled.eventId());
         payload.put(HistoryFields.ATTEMPT, attempt);
+        payload.put(HistoryFields.STICKY, sticky);
+        payload.put(HistoryFields.STICKY_QUEUE_NAME, stickyQueueName);
+        payload.put(HistoryFields.STICKY_SCHEDULE_TO_START_TIMEOUT_MS, stickyTimeoutMs);
+        payload.put(HistoryFields.PREVIOUS_STARTED_EVENT_ID, previousStartedEventId);
+        payload.put(HistoryFields.WORKFLOW_TASK_TIMEOUT_MS, state.workflowTaskTimeoutMs());
         ShardTask transfer =
                 ShardTask.builder()
                         .shardId(shardId)
@@ -67,7 +92,7 @@ final class WorkflowTaskScheduler {
                         .namespaceId(execution.namespaceId())
                         .workflowId(execution.workflowId())
                         .runId(execution.runId())
-                        .visibilityTime(now)
+                        .visibilityTime(eligibleAt)
                         .payloadJson(Json.write(payload))
                         .createdAt(now)
                         .dedupeKey(

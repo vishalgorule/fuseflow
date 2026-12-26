@@ -64,6 +64,9 @@ public record TaskQueueMetadata(
         }
 
         public TaskQueueMetadata build() {
+            if (partitionCount < 1 || partitionCount > 64) {
+                throw new IllegalArgumentException("partitionCount must be in range 1..64");
+            }
             return new TaskQueueMetadata(
                     namespaceId,
                     name,

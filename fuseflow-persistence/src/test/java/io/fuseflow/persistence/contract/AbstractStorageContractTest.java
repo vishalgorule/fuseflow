@@ -257,18 +257,56 @@ public abstract class AbstractStorageContractTest {
                         TaskQueueMetadata.builder()
                                 .namespaceId(namespaceId)
                                 .name(queue)
-                                .partitionCount(8)
+                                .partitionCount(16)
                                 .rateLimitOpsPerSec(50)
                                 .versioningJson("{\"mode\":\"PINNED\"}")
                                 .createdAt(t0)
                                 .lastUsedAt(t0.plusSeconds(10))
                                 .build());
-        assertEquals(8, updated.partitionCount());
+        assertEquals(4, updated.partitionCount());
         assertEquals(50, updated.rateLimitOpsPerSec());
         assertEquals(json("{\"mode\":\"PINNED\"}"), json(updated.versioningJson()));
         assertNotNull(store.getTaskQueue(namespaceId, queue));
         assertNull(store.getTaskQueue(namespaceId, "missing"));
         assertTrue(store.listTaskQueues(namespaceId).stream().anyMatch(q -> q.name().equals(queue)));
+
+        String customQueue = "q-custom-" + UUID.randomUUID();
+        assertThrows(
+                IllegalArgumentException.class,
+                () ->
+                        TaskQueueMetadata.builder()
+                                .namespaceId(namespaceId)
+                                .name("bad")
+                                .partitionCount(0)
+                                .build());
+        assertThrows(
+                IllegalArgumentException.class,
+                () ->
+                        TaskQueueMetadata.builder()
+                                .namespaceId(namespaceId)
+                                .name("bad")
+                                .partitionCount(65)
+                                .build());
+        TaskQueueMetadata createdWithCount =
+                store.upsertTaskQueue(
+                        TaskQueueMetadata.builder()
+                                .namespaceId(namespaceId)
+                                .name(customQueue)
+                                .partitionCount(8)
+                                .createdAt(t0)
+                                .lastUsedAt(t0)
+                                .build());
+        assertEquals(8, createdWithCount.partitionCount());
+        TaskQueueMetadata unchanged =
+                store.upsertTaskQueue(
+                        TaskQueueMetadata.builder()
+                                .namespaceId(namespaceId)
+                                .name(customQueue)
+                                .partitionCount(64)
+                                .createdAt(t0)
+                                .lastUsedAt(t0.plusSeconds(1))
+                                .build());
+        assertEquals(8, unchanged.partitionCount());
     }
 
     @Test
@@ -1080,6 +1118,11 @@ public abstract class AbstractStorageContractTest {
         String queue = "q-" + UUID.randomUUID();
         String partitionKey = "normal:0";
         UUID taskId = UUID.randomUUID();
+        Partition claimed =
+                store.claimPartition(
+                        namespaceId, queue, partitionKey, "owner-a", Duration.ofSeconds(20));
+        assertNotNull(claimed);
+        long rangeId = claimed.rangeId();
         MatchingTask task =
                 MatchingTask.builder()
                         .namespaceId(namespaceId)
@@ -1091,20 +1134,25 @@ public abstract class AbstractStorageContractTest {
                         .payloadJson("{\"task\":1}")
                         .createdAt(now())
                         .build();
-        store.enqueue(task);
-        store.enqueue(task);
+        store.enqueue(task, rangeId);
+        store.enqueue(task, rangeId);
+        assertThrows(
+                StoreException.Fenced.class,
+                () -> store.enqueue(task, rangeId + 100));
         BacklogStats initial = store.backlogStats(namespaceId, queue, partitionKey);
         assertEquals(1, initial.readyCount());
         assertEquals(0, initial.dispatchedCount());
         assertNotNull(initial.oldestReadyAt());
 
         List<MatchingTask> polled =
-                store.poll(namespaceId, queue, partitionKey, 1, Duration.ofSeconds(1));
+                store.poll(namespaceId, queue, partitionKey, rangeId, MatchingTaskKind.WORKFLOW, 1, Duration.ofSeconds(1));
         assertEquals(1, polled.size());
         assertEquals(taskId, polled.get(0).taskId());
         assertEquals(MatchingTask.MatchingTaskState.DISPATCHED, polled.get(0).state());
         assertNotNull(polled.get(0).deliveryLeaseExpiresAt());
-        assertTrue(store.poll(namespaceId, queue, partitionKey, 1, Duration.ofSeconds(1)).isEmpty());
+        assertTrue(
+                store.poll(namespaceId, queue, partitionKey, rangeId, MatchingTaskKind.WORKFLOW, 1, Duration.ofSeconds(1))
+                        .isEmpty());
 
         BacklogStats dispatched = store.backlogStats(namespaceId, queue, partitionKey);
         assertEquals(0, dispatched.readyCount());
@@ -1112,16 +1160,20 @@ public abstract class AbstractStorageContractTest {
 
         // Not expired yet.
         assertEquals(
-                0, store.expireDispatched(namespaceId, queue, partitionKey, now().minusSeconds(10)));
+                0,
+                store.expireDispatched(
+                        namespaceId, queue, partitionKey, rangeId, now().minusSeconds(10)));
         assertEquals(
-                1, store.expireDispatched(namespaceId, queue, partitionKey, now().plusSeconds(60)));
+                1,
+                store.expireDispatched(
+                        namespaceId, queue, partitionKey, rangeId, now().plusSeconds(60)));
         assertEquals(1, store.backlogStats(namespaceId, queue, partitionKey).readyCount());
 
         List<MatchingTask> repolled =
-                store.poll(namespaceId, queue, partitionKey, 1, Duration.ofSeconds(1));
+                store.poll(namespaceId, queue, partitionKey, rangeId, MatchingTaskKind.WORKFLOW, 1, Duration.ofSeconds(1));
         assertEquals(1, repolled.size());
-        assertTrue(store.ack(namespaceId, queue, partitionKey, taskId));
-        assertFalse(store.ack(namespaceId, queue, partitionKey, taskId));
+        assertTrue(store.ack(namespaceId, queue, partitionKey, taskId, rangeId));
+        assertFalse(store.ack(namespaceId, queue, partitionKey, taskId, rangeId));
         BacklogStats empty = store.backlogStats(namespaceId, queue, partitionKey);
         assertEquals(0, empty.readyCount());
         assertEquals(0, empty.dispatchedCount());
@@ -1134,15 +1186,73 @@ public abstract class AbstractStorageContractTest {
         UUID namespaceId = UUID.randomUUID();
         String queue = "q-" + UUID.randomUUID();
         String partitionKey = "normal:0";
+        Partition claimed =
+                store.claimPartition(
+                        namespaceId, queue, partitionKey, "owner-a", Duration.ofSeconds(20));
+        assertNotNull(claimed);
+        long rangeId = claimed.rangeId();
         MatchingTask first = newTask(namespaceId, queue, partitionKey, UUID.randomUUID());
         MatchingTask second = newTask(namespaceId, queue, partitionKey, UUID.randomUUID());
         MatchingTask third = newTask(namespaceId, queue, partitionKey, UUID.randomUUID());
-        store.enqueue(first);
-        store.enqueue(second);
-        assertThrows(StoreException.ResourceExhausted.class, () -> store.enqueue(third));
+        store.enqueue(first, rangeId);
+        store.enqueue(second, rangeId);
+        assertThrows(
+                StoreException.ResourceExhausted.class,
+                () -> store.enqueue(third, rangeId));
         // Duplicate of an existing task is still idempotent at the cap.
-        store.enqueue(first);
+        store.enqueue(first, rangeId);
         assertEquals(2, store.backlogStats(namespaceId, queue, partitionKey).readyCount());
+    }
+
+    @Test
+    void deliveryLeaseUsesTaskPayloadWhenPresent() {
+        TaskStore store = taskStore();
+        UUID namespaceId = UUID.randomUUID();
+        String queue = "q-" + UUID.randomUUID();
+        String partitionKey = "normal:0";
+        Partition claimed =
+                store.claimPartition(
+                        namespaceId, queue, partitionKey, "owner-a", Duration.ofSeconds(20));
+        assertNotNull(claimed);
+        long rangeId = claimed.rangeId();
+        MatchingTask task =
+                MatchingTask.builder()
+                        .namespaceId(namespaceId)
+                        .queueName(queue)
+                        .partitionKey(partitionKey)
+                        .taskId(UUID.randomUUID())
+                        .kind(MatchingTaskKind.WORKFLOW)
+                        .routingKey("wf-lease")
+                        .payloadJson("{\"deliveryLeaseMs\":60000}")
+                        .createdAt(now())
+                        .build();
+        store.enqueue(task, rangeId);
+        List<MatchingTask> polled =
+                store.poll(
+                        namespaceId,
+                        queue,
+                        partitionKey,
+                        rangeId,
+                        MatchingTaskKind.WORKFLOW,
+                        1,
+                        Duration.ofSeconds(1));
+        assertEquals(1, polled.size());
+        assertEquals(
+                0,
+                store.expireDispatched(
+                        namespaceId,
+                        queue,
+                        partitionKey,
+                        rangeId,
+                        now().plusSeconds(10)));
+        assertEquals(
+                1,
+                store.expireDispatched(
+                        namespaceId,
+                        queue,
+                        partitionKey,
+                        rangeId,
+                        now().plusSeconds(70)));
     }
 
     private static MatchingTask newTask(

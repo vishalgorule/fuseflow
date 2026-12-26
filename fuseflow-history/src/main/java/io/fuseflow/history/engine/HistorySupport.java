@@ -40,6 +40,30 @@ final class HistorySupport {
     private static final Logger log = LoggerFactory.getLogger(HistorySupport.class);
 
     static final long DEFAULT_START_TO_CLOSE_TIMEOUT_MS = 300_000;
+    static final long DEFAULT_WORKFLOW_TASK_TIMEOUT_MS = 10_000;
+    static final long DEFAULT_STICKY_TIMEOUT_MS = 5_000;
+    static final int DEFAULT_RETRY_MAX_ATTEMPTS = 3;
+    static final long DEFAULT_RETRY_INITIAL_INTERVAL_MS = 1_000;
+    static final double DEFAULT_RETRY_BACKOFF_COEFFICIENT = 2.0;
+    static final long DEFAULT_RETRY_MAX_INTERVAL_MS = 60_000;
+    static final long WORKFLOW_TASK_RETRY_BASE_MS = 1_000;
+    static final long MAX_WORKFLOW_TASK_RETRY_MS = 60_000;
+    static final long MAX_READY_BACKLOG_PER_PARTITION = 100_000;
+
+    record RetryPolicy(
+            int maxAttempts,
+            long initialIntervalMs,
+            double backoffCoefficient,
+            long maxIntervalMs) {
+
+        static RetryPolicy defaultPolicy() {
+            return new RetryPolicy(
+                    DEFAULT_RETRY_MAX_ATTEMPTS,
+                    DEFAULT_RETRY_INITIAL_INTERVAL_MS,
+                    DEFAULT_RETRY_BACKOFF_COEFFICIENT,
+                    DEFAULT_RETRY_MAX_INTERVAL_MS);
+        }
+    }
 
     private final ExecutionStore executionStore;
     private final MetadataStore metadataStore;
@@ -147,14 +171,36 @@ final class HistorySupport {
     }
 
     void ackMatchingTask(TaskToken token, MatchingTaskKind kind) {
+        if (token.matchingTaskId() == null) {
+            return;
+        }
+        ackMatchingTask(
+                token.namespaceId(),
+                token.workflowId(),
+                token.matchingTaskId(),
+                token.queueName(),
+                token.partitionKey(),
+                kind);
+    }
+
+    void ackMatchingTask(
+            UUID namespaceId,
+            String workflowId,
+            UUID matchingTaskId,
+            String queueName,
+            String partitionKey,
+            MatchingTaskKind kind) {
+        if (matchingTaskId == null || queueName == null || partitionKey == null) {
+            return;
+        }
         MatchingTask task =
                 MatchingTask.builder()
-                        .namespaceId(token.namespaceId())
-                        .queueName(token.queueName())
-                        .partitionKey(token.partitionKey())
-                        .taskId(token.matchingTaskId())
+                        .namespaceId(namespaceId)
+                        .queueName(queueName)
+                        .partitionKey(partitionKey)
+                        .taskId(matchingTaskId)
                         .kind(kind)
-                        .routingKey(token.workflowId())
+                        .routingKey(workflowId)
                         .payloadJson("{}")
                         .build();
         try {
@@ -162,9 +208,21 @@ final class HistorySupport {
         } catch (RuntimeException e) {
             log.warn(
                     "Failed to ack matching task {}, delivery lease will expire",
-                    token.matchingTaskId(),
+                    matchingTaskId,
                     e);
         }
+    }
+
+    static UUID workflowTaskId(UUID runId, long scheduledEventId, int attempt) {
+        return UUID.nameUUIDFromBytes(
+                ("workflow-task:" + runId + ":" + scheduledEventId + ":" + attempt)
+                        .getBytes(java.nio.charset.StandardCharsets.UTF_8));
+    }
+
+    static UUID activityTaskId(UUID runId, long scheduledEventId, int attempt) {
+        return UUID.nameUUIDFromBytes(
+                ("activity-task:" + runId + ":" + scheduledEventId + ":" + attempt)
+                        .getBytes(java.nio.charset.StandardCharsets.UTF_8));
     }
 
     static ShardTask visibilityCloseTask(ExecutionRecord execution, Instant now, long eventId) {
@@ -228,6 +286,156 @@ final class HistorySupport {
                 .createdAt(now)
                 .dedupeKey("repl:" + runId + ":" + firstEventId + ":" + lastEventId)
                 .build();
+    }
+
+    static RetryPolicy parseRetryPolicy(String json) {
+        if (json == null || json.isBlank()) {
+            return RetryPolicy.defaultPolicy();
+        }
+        try {
+            Map<String, Object> map = Json.readMap(json);
+            int maxAttempts =
+                    intField(
+                            map,
+                            DEFAULT_RETRY_MAX_ATTEMPTS,
+                            "maxAttempts",
+                            "maximumAttempts");
+            long initial =
+                    longField(
+                            map,
+                            DEFAULT_RETRY_INITIAL_INTERVAL_MS,
+                            "initialIntervalMs",
+                            "initialInterval");
+            double coefficient =
+                    doubleField(
+                            map,
+                            DEFAULT_RETRY_BACKOFF_COEFFICIENT,
+                            "backoffCoefficient");
+            long maxInterval =
+                    longField(
+                            map,
+                            DEFAULT_RETRY_MAX_INTERVAL_MS,
+                            "maxIntervalMs",
+                            "maximumIntervalMs",
+                            "maximumInterval");
+            if (maxAttempts < 0) {
+                maxAttempts = 0;
+            }
+            if (initial <= 0) {
+                initial = DEFAULT_RETRY_INITIAL_INTERVAL_MS;
+            }
+            if (coefficient < 1.0) {
+                coefficient = 1.0;
+            }
+            if (maxInterval <= 0) {
+                maxInterval = DEFAULT_RETRY_MAX_INTERVAL_MS;
+            }
+            return new RetryPolicy(maxAttempts, initial, coefficient, maxInterval);
+        } catch (RuntimeException e) {
+            return RetryPolicy.defaultPolicy();
+        }
+    }
+
+    /**
+     * Returns the retry delay for a failed attempt, or null when no retry should happen.
+     * A maxAttempts value of 0 means unlimited retries.
+     */
+    static Long retryDelayMs(RetryPolicy policy, int failedAttempt, boolean nonRetryable) {
+        if (nonRetryable) {
+            return null;
+        }
+        if (policy.maxAttempts() > 0 && failedAttempt >= policy.maxAttempts()) {
+            return null;
+        }
+        double delay =
+                policy.initialIntervalMs()
+                        * Math.pow(
+                                policy.backoffCoefficient(),
+                                Math.max(0, failedAttempt - 1));
+        long millis = (long) Math.ceil(delay);
+        if (millis > policy.maxIntervalMs()) {
+            millis = policy.maxIntervalMs();
+        }
+        return Math.max(0, millis);
+    }
+
+    static boolean isNonRetryableFailure(Object failure) {
+        if (failure instanceof Map<?, ?> map) {
+            Object nonRetryable = map.get("nonRetryable");
+            if (nonRetryable instanceof Boolean value && value) {
+                return true;
+            }
+            Object retryable = map.get("retryable");
+            if (retryable instanceof Boolean value && !value) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    static long workflowTaskRetryDelayMs(int failedAttempt) {
+        long delay = WORKFLOW_TASK_RETRY_BASE_MS;
+        for (int i = 1; i < failedAttempt && delay < MAX_WORKFLOW_TASK_RETRY_MS; i++) {
+            delay *= 2;
+        }
+        return Math.min(delay, MAX_WORKFLOW_TASK_RETRY_MS);
+    }
+
+    static ShardTask timerTask(
+            ExecutionRecord execution,
+            String type,
+            Instant fireAt,
+            Instant now,
+            String dedupeKey,
+            Map<String, Object> payload) {
+        return ShardTask.builder()
+                .shardId(execution.shardId())
+                .kind(ShardTaskKind.TIMER)
+                .type(type)
+                .namespaceId(execution.namespaceId())
+                .workflowId(execution.workflowId())
+                .runId(execution.runId())
+                .visibilityTime(fireAt)
+                .payloadJson(Json.write(payload))
+                .createdAt(now)
+                .dedupeKey(dedupeKey)
+                .build();
+    }
+
+    private static int intField(Map<String, Object> map, int defaultValue, String... keys) {
+        for (String key : keys) {
+            if (map.containsKey(key)) {
+                return Json.intValue(map, key, defaultValue);
+            }
+        }
+        return defaultValue;
+    }
+
+    private static long longField(Map<String, Object> map, long defaultValue, String... keys) {
+        for (String key : keys) {
+            if (map.containsKey(key)) {
+                return Json.longValue(map, key, defaultValue);
+            }
+        }
+        return defaultValue;
+    }
+
+    private static double doubleField(
+            Map<String, Object> map, double defaultValue, String... keys) {
+        for (String key : keys) {
+            Object value = map.get(key);
+            if (value instanceof Number number) {
+                return number.doubleValue();
+            }
+            if (value instanceof String text) {
+                try {
+                    return Double.parseDouble(text);
+                } catch (NumberFormatException ignored) {
+                    return defaultValue;
+                }
+            }
+        }
+        return defaultValue;
     }
 
     static String blankToNull(String value) {

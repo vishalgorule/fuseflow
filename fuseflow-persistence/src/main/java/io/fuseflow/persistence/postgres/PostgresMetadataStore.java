@@ -363,7 +363,6 @@ public final class PostgresMetadataStore implements MetadataStore {
                                     + " VALUES (:namespaceId, :name, :partitionCount, :rateLimitOpsPerSec,"
                                     + " CAST(:versioning AS jsonb), :createdAt, :lastUsedAt)"
                                     + " ON CONFLICT (namespace_id, name) DO UPDATE SET"
-                                    + " partition_count = EXCLUDED.partition_count,"
                                     + " rate_limit_ops_per_sec = EXCLUDED.rate_limit_ops_per_sec,"
                                     + " versioning = EXCLUDED.versioning, last_used_at = EXCLUDED.last_used_at";
                     jdbc.sql(sql)

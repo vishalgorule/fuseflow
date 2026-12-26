@@ -12,28 +12,28 @@ import java.util.TreeMap;
 /**
  * JSON conversion and deterministic comparison helpers for replay.
  */
-final class JsonSupport {
+public final class JsonSupport {
 
     private static final ObjectMapper MAPPER = JsonMapper.shared();
 
     private JsonSupport() {
     }
 
-    static Object jsonValue(Object value) {
+    public static Object jsonValue(Object value) {
         if (value == null) {
             return null;
         }
         return MAPPER.readValue(MAPPER.writeValueAsString(value), Object.class);
     }
 
-    static <T> T convert(Object value, Class<T> type) {
+    public static <T> T convert(Object value, Class<T> type) {
         if (value == null) {
             return null;
         }
         return MAPPER.readValue(MAPPER.writeValueAsString(value), type);
     }
 
-    static Map<String, Object> readMap(String json) {
+    public static Map<String, Object> readMap(String json) {
         if (json == null || json.isBlank()) {
             return Map.of();
         }
@@ -48,8 +48,19 @@ final class JsonSupport {
         return result;
     }
 
-    static boolean deepEquals(Object left, Object right) {
+    public static boolean deepEquals(Object left, Object right) {
         return canonical(left).equals(canonical(right));
+    }
+
+    public static String writeJson(Object value) {
+        return MAPPER.writeValueAsString(value);
+    }
+
+    public static Object readJson(String json) {
+        if (json == null || json.isBlank()) {
+            return null;
+        }
+        return MAPPER.readValue(json, Object.class);
     }
 
     private static Object canonical(Object value) {
