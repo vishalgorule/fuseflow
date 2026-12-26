@@ -70,6 +70,7 @@ final class GrpcErrors {
             case ALREADY_EXISTS -> Status.ALREADY_EXISTS;
             case FAILED_PRECONDITION -> Status.FAILED_PRECONDITION;
             case RESOURCE_EXHAUSTED -> Status.RESOURCE_EXHAUSTED;
+            case DEADLINE_EXCEEDED -> Status.DEADLINE_EXCEEDED;
             case UNAVAILABLE, OWNER_MISMATCH -> Status.UNAVAILABLE;
             case NONDETERMINISTIC -> Status.FAILED_PRECONDITION;
             case UNIMPLEMENTED -> Status.UNIMPLEMENTED;

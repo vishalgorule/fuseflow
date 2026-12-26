@@ -5,6 +5,7 @@ import io.fuseflow.history.error.HistoryException.Code;
 import io.fuseflow.history.json.Json;
 import io.fuseflow.history.model.StartWorkflowRequest;
 import io.fuseflow.history.model.StartWorkflowResult;
+import io.fuseflow.history.visibility.SearchAttributes;
 import io.fuseflow.persistence.spi.ExecutionStore;
 import io.fuseflow.persistence.spi.MetadataStore;
 import io.fuseflow.persistence.spi.StoreException;
@@ -48,6 +49,8 @@ final class WorkflowStarter {
 
     StartWorkflowResult start(StartWorkflowRequest request) {
         validate(request);
+        SearchAttributes.validateAndConvert(
+                request.searchAttributes(), metadataStore.listSearchAttributes());
         Namespace namespace = requireNamespace(request.namespaceId());
         int shardId = support.shardIdFor(namespace.namespaceId(), request.workflowId());
         String requestId = HistorySupport.blankToNull(request.requestId());
@@ -57,7 +60,7 @@ final class WorkflowStarter {
         for (int attempt = 0; attempt < MAX_CONFLICT_ATTEMPTS; attempt++) {
             Instant now = support.now();
             ExistingRunTermination termination = prepareTerminateExisting(request, shardId, now);
-            List<HistoryEvent> events = startEvents(request, runId, now);
+            List<HistoryEvent> events = startEvents(request, runId, now, null);
             List<ShardTask> tasks = startTasks(request, runId, shardId, now, events);
             CreateExecutionRequest createRequest =
                     createRequest(
@@ -173,8 +176,8 @@ final class WorkflowStarter {
                 tasks);
     }
 
-    private static List<HistoryEvent> startEvents(
-            StartWorkflowRequest request, UUID runId, Instant now) {
+    static List<HistoryEvent> startEvents(
+            StartWorkflowRequest request, UUID runId, Instant now, String continuedFromRunId) {
         Map<String, Object> startData = new LinkedHashMap<>();
         startData.put(HistoryFields.WORKFLOW_ID, request.workflowId());
         startData.put(HistoryFields.RUN_ID, runId.toString());
@@ -190,6 +193,22 @@ final class WorkflowStarter {
         startData.put(HistoryFields.SEARCH_ATTRIBUTES, request.searchAttributes());
         startData.put(HistoryFields.IDENTITY, request.identity());
         startData.put(HistoryFields.BUILD_ID, request.buildId());
+        if (request.parentWorkflowId() != null) {
+            startData.put(HistoryFields.PARENT_WORKFLOW_ID, request.parentWorkflowId());
+            if (request.parentRunId() != null) {
+                startData.put(HistoryFields.PARENT_RUN_ID, request.parentRunId().toString());
+            }
+            startData.put(
+                    HistoryFields.PARENT_INITIATED_EVENT_ID, request.parentInitiatedEventId());
+            startData.put(
+                    HistoryFields.PARENT_CLOSE_POLICY,
+                    request.parentClosePolicy() == null
+                            ? EventTypes.PARENT_CLOSE_TERMINATE
+                            : request.parentClosePolicy());
+        }
+        if (continuedFromRunId != null) {
+            startData.put(HistoryFields.CONTINUED_FROM_RUN_ID, continuedFromRunId);
+        }
 
         Map<String, Object> scheduledData = new LinkedHashMap<>();
         scheduledData.put(HistoryFields.TASK_QUEUE, request.taskQueue());
@@ -205,7 +224,7 @@ final class WorkflowStarter {
         return events;
     }
 
-    private static List<ShardTask> startTasks(
+    static List<ShardTask> startTasks(
             StartWorkflowRequest request,
             UUID runId,
             int shardId,
@@ -254,6 +273,27 @@ final class WorkflowStarter {
                         runId,
                         events,
                         now));
+        long runTimeoutMs =
+                request.workflowRunTimeoutMs() > 0
+                        ? request.workflowRunTimeoutMs()
+                        : Math.max(0, request.workflowExecutionTimeoutMs());
+        if (runTimeoutMs > 0) {
+            Map<String, Object> timerPayload = new LinkedHashMap<>();
+            timerPayload.put(HistoryFields.RUN_ID, runId.toString());
+            tasks.add(
+                    ShardTask.builder()
+                            .shardId(shardId)
+                            .kind(ShardTaskKind.TIMER)
+                            .type(EventTypes.SHARD_TASK_RUN_TIMEOUT)
+                            .namespaceId(request.namespaceId())
+                            .workflowId(request.workflowId())
+                            .runId(runId)
+                            .visibilityTime(now.plusMillis(runTimeoutMs))
+                            .payloadJson(Json.write(timerPayload))
+                            .createdAt(now)
+                            .dedupeKey("timer:run:" + runId)
+                            .build());
+        }
         return tasks;
     }
 
@@ -268,9 +308,12 @@ final class WorkflowStarter {
             ExistingRunTermination terminateExisting,
             List<HistoryEvent> events,
             List<ShardTask> tasks) {
-        String memoJson = request.memo().isEmpty() ? null : Json.write(request.memo());
+        String memoJson =
+                request.memo() == null || request.memo().isEmpty() ? null : Json.write(request.memo());
         String searchAttributesJson =
-                request.searchAttributes().isEmpty() ? null : Json.write(request.searchAttributes());
+                request.searchAttributes() == null || request.searchAttributes().isEmpty()
+                        ? null
+                        : Json.write(request.searchAttributes());
         return CreateExecutionRequest.builder()
                 .shardId(shardId)
                 .rangeId(rangeId)
@@ -285,6 +328,8 @@ final class WorkflowStarter {
                 .memoJson(memoJson)
                 .searchAttributesJson(searchAttributesJson)
                 .buildId(HistorySupport.blankToNull(request.buildId()))
+                .parentWorkflowId(HistorySupport.blankToNull(request.parentWorkflowId()))
+                .rootWorkflowId(HistorySupport.blankToNull(request.rootWorkflowId()))
                 .conflictPolicy(request.conflictPolicy())
                 .reusePolicy(request.reusePolicy())
                 .terminateExisting(terminateExisting)

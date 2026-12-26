@@ -20,6 +20,17 @@ final class WorkflowState {
 
     private OpenWorkflowTask openWorkflowTask;
     private final Map<String, PendingActivity> pendingActivities = new LinkedHashMap<>();
+    private final Map<String, PendingTimer> pendingTimers = new LinkedHashMap<>();
+    private final Map<Long, PendingChild> pendingChildren = new LinkedHashMap<>();
+    private final Map<String, UpdateRecord> updates = new LinkedHashMap<>();
+    private boolean cancelRequested;
+    private long cancelRequestedEventId;
+    private String parentWorkflowId;
+    private UUID parentRunId;
+    private long parentInitiatedEventId;
+    private long workflowRunTimeoutMs;
+    private long workflowExecutionTimeoutMs;
+    private final Map<String, Object> searchAttributes = new LinkedHashMap<>();
     private String stickyQueueName;
     private long stickyTimeoutMs = HistorySupport.DEFAULT_STICKY_TIMEOUT_MS;
     private long workflowTaskTimeoutMs = HistorySupport.DEFAULT_WORKFLOW_TASK_TIMEOUT_MS;
@@ -50,6 +61,93 @@ final class WorkflowState {
 
     long stickyTimeoutMs() {
         return stickyTimeoutMs;
+    }
+
+    boolean cancelRequested() {
+        return cancelRequested;
+    }
+
+    boolean shouldCancelActivity(PendingActivity activity) {
+        if (activity == null) {
+            return cancelRequested;
+        }
+        return activity.cancelRequested()
+                || (cancelRequested
+                        && (cancelRequestedEventId <= 0
+                                || activity.scheduledEventId() < cancelRequestedEventId));
+    }
+
+    String parentWorkflowId() {
+        return parentWorkflowId;
+    }
+
+    UUID parentRunId() {
+        return parentRunId;
+    }
+
+    long parentInitiatedEventId() {
+        return parentInitiatedEventId;
+    }
+
+    long workflowRunTimeoutMs() {
+        return workflowRunTimeoutMs;
+    }
+
+    long workflowExecutionTimeoutMs() {
+        return workflowExecutionTimeoutMs;
+    }
+
+    Map<String, Object> searchAttributes() {
+        return Map.copyOf(searchAttributes);
+    }
+
+    List<PendingTimer> pendingTimers() {
+        return List.copyOf(pendingTimers.values());
+    }
+
+    PendingTimer findTimer(String timerId) {
+        return pendingTimers.get(timerId);
+    }
+
+    List<PendingChild> pendingChildren() {
+        return List.copyOf(pendingChildren.values());
+    }
+
+    PendingChild findChildByInitiatedEventId(long initiatedEventId) {
+        return pendingChildren.get(initiatedEventId);
+    }
+
+    UpdateRecord findUpdate(String updateId) {
+        return updates.get(updateId);
+    }
+
+    List<UpdateRecord> pendingUpdateRequests() {
+        List<UpdateRecord> result = new ArrayList<>();
+        for (UpdateRecord update : updates.values()) {
+            if (HistoryFields.UPDATE_REQUESTED.equals(update.status())) {
+                result.add(update);
+            }
+        }
+        return result;
+    }
+
+    void recordUpdateRequest(String updateId, String name, Object input, String requestId) {
+        if (updates.containsKey(updateId)) {
+            return;
+        }
+        updates.put(
+                updateId,
+                new UpdateRecord(
+                        updateId,
+                        name,
+                        input,
+                        requestId,
+                        HistoryFields.UPDATE_REQUESTED,
+                        null,
+                        null,
+                        0,
+                        0,
+                        0));
     }
 
     boolean hasStickyHint() {
@@ -111,6 +209,11 @@ final class WorkflowState {
     void clear() {
         openWorkflowTask = null;
         pendingActivities.clear();
+        pendingTimers.clear();
+        pendingChildren.clear();
+        updates.clear();
+        cancelRequested = false;
+        cancelRequestedEventId = 0;
         stickyQueueName = null;
     }
 
@@ -125,6 +228,178 @@ final class WorkflowState {
                                 HistorySupport.DEFAULT_WORKFLOW_TASK_TIMEOUT_MS);
                 if (workflowTaskTimeoutMs <= 0) {
                     workflowTaskTimeoutMs = HistorySupport.DEFAULT_WORKFLOW_TASK_TIMEOUT_MS;
+                }
+                workflowRunTimeoutMs =
+                        Json.longValue(data, HistoryFields.WORKFLOW_RUN_TIMEOUT_MS, 0);
+                workflowExecutionTimeoutMs =
+                        Json.longValue(data, HistoryFields.WORKFLOW_EXECUTION_TIMEOUT_MS, 0);
+                parentWorkflowId = Json.string(data, HistoryFields.PARENT_WORKFLOW_ID);
+                parentRunId = parseUuid(Json.string(data, HistoryFields.PARENT_RUN_ID));
+                parentInitiatedEventId =
+                        Json.longValue(data, HistoryFields.PARENT_INITIATED_EVENT_ID, 0);
+                Object attrs = data.get(HistoryFields.SEARCH_ATTRIBUTES);
+                if (attrs instanceof Map<?, ?> map) {
+                    for (Map.Entry<?, ?> entry : map.entrySet()) {
+                        if (entry.getKey() != null) {
+                            searchAttributes.put(entry.getKey().toString(), entry.getValue());
+                        }
+                    }
+                }
+            }
+            case EventTypes.WORKFLOW_EXECUTION_SIGNALED -> {
+                // Signals are delivered through history replay.
+            }
+            case EventTypes.WORKFLOW_EXECUTION_CANCEL_REQUESTED -> {
+                cancelRequested = true;
+                cancelRequestedEventId = event.eventId();
+            }
+            case EventTypes.TIMER_STARTED -> {
+                String timerId = Json.requiredString(data, HistoryFields.TIMER_ID);
+                String fireAt = Json.string(data, HistoryFields.FIRE_AT);
+                Instant fireTime = parseInstant(fireAt);
+                long timeoutMs =
+                        Json.longValue(data, HistoryFields.START_TO_FIRE_TIMEOUT_MS, 0);
+                if (fireTime == null && timeoutMs > 0) {
+                    fireTime = event.eventTime().plusMillis(timeoutMs);
+                }
+                pendingTimers.put(
+                        timerId,
+                        new PendingTimer(
+                                timerId,
+                                event.eventId(),
+                                fireTime,
+                                timeoutMs,
+                                Json.string(data, HistoryFields.IDENTITY)));
+            }
+            case EventTypes.TIMER_FIRED ->
+                    pendingTimers.remove(Json.requiredString(data, HistoryFields.TIMER_ID));
+            case EventTypes.TIMER_CANCELED ->
+                    pendingTimers.remove(Json.requiredString(data, HistoryFields.TIMER_ID));
+            case EventTypes.ACTIVITY_TASK_CANCEL_REQUESTED -> {
+                PendingActivity activity =
+                        findByScheduledEventId(
+                                Json.longValue(data, HistoryFields.SCHEDULED_EVENT_ID, 0));
+                if (activity != null) {
+                    pendingActivities.put(
+                            activity.activityId(), activity.withCancelRequested());
+                }
+            }
+            case EventTypes.WORKFLOW_EXECUTION_UPDATE_ACCEPTED -> {
+                String updateId = Json.requiredString(data, HistoryFields.UPDATE_ID);
+                UpdateRecord previous = updates.get(updateId);
+                updates.put(
+                        updateId,
+                        new UpdateRecord(
+                                updateId,
+                                previous == null
+                                        ? Json.string(data, HistoryFields.UPDATE_NAME)
+                                        : previous.name(),
+                                previous == null
+                                        ? data.get(HistoryFields.INPUT)
+                                        : previous.input(),
+                                previous == null
+                                        ? Json.string(data, HistoryFields.REQUEST_ID)
+                                        : previous.requestId(),
+                                HistoryFields.UPDATE_ACCEPTED,
+                                previous == null ? null : previous.result(),
+                                previous == null ? null : previous.failure(),
+                                event.eventId(),
+                                0,
+                                0));
+            }
+            case EventTypes.WORKFLOW_EXECUTION_UPDATE_REJECTED -> {
+                String updateId = Json.requiredString(data, HistoryFields.UPDATE_ID);
+                UpdateRecord previous = updates.get(updateId);
+                updates.put(
+                        updateId,
+                        new UpdateRecord(
+                                updateId,
+                                previous == null
+                                        ? Json.string(data, HistoryFields.UPDATE_NAME)
+                                        : previous.name(),
+                                previous == null
+                                        ? data.get(HistoryFields.INPUT)
+                                        : previous.input(),
+                                previous == null
+                                        ? Json.string(data, HistoryFields.REQUEST_ID)
+                                        : previous.requestId(),
+                                HistoryFields.UPDATE_REJECTED,
+                                previous == null ? null : previous.result(),
+                                data.get(HistoryFields.FAILURE),
+                                previous == null ? 0 : previous.acceptedEventId(),
+                                0,
+                                event.eventId()));
+            }
+            case EventTypes.WORKFLOW_EXECUTION_UPDATE_COMPLETED -> {
+                String updateId = Json.requiredString(data, HistoryFields.UPDATE_ID);
+                UpdateRecord previous = updates.get(updateId);
+                Object result = data.get(HistoryFields.RESULT);
+                Object failure = data.get(HistoryFields.FAILURE);
+                updates.put(
+                        updateId,
+                        new UpdateRecord(
+                                updateId,
+                                previous == null
+                                        ? Json.string(data, HistoryFields.UPDATE_NAME)
+                                        : previous.name(),
+                                previous == null
+                                        ? data.get(HistoryFields.INPUT)
+                                        : previous.input(),
+                                previous == null
+                                        ? Json.string(data, HistoryFields.REQUEST_ID)
+                                        : previous.requestId(),
+                                HistoryFields.UPDATE_COMPLETED,
+                                result,
+                                failure,
+                                previous == null ? 0 : previous.acceptedEventId(),
+                                event.eventId(),
+                                0));
+            }
+            case EventTypes.START_CHILD_WORKFLOW_EXECUTION_INITIATED -> {
+                String childWorkflowId = Json.requiredString(data, HistoryFields.CHILD_WORKFLOW_ID);
+                pendingChildren.put(
+                        event.eventId(),
+                        new PendingChild(
+                                event.eventId(),
+                                childWorkflowId,
+                                Json.string(data, HistoryFields.WORKFLOW_TYPE),
+                                Json.string(data, HistoryFields.TASK_QUEUE),
+                                Json.string(data, HistoryFields.PARENT_CLOSE_POLICY),
+                                false,
+                                null));
+            }
+            case EventTypes.CHILD_WORKFLOW_EXECUTION_STARTED -> {
+                long initiated = Json.longValue(data, HistoryFields.INITIATED_EVENT_ID, 0);
+                PendingChild child = pendingChildren.get(initiated);
+                if (child != null) {
+                    pendingChildren.put(
+                            initiated,
+                            new PendingChild(
+                                    child.initiatedEventId(),
+                                    child.childWorkflowId(),
+                                    child.workflowType(),
+                                    child.taskQueue(),
+                                    child.parentClosePolicy(),
+                                    true,
+                                    parseUuid(Json.string(data, HistoryFields.RUN_ID))));
+                }
+            }
+            case EventTypes.START_CHILD_WORKFLOW_EXECUTION_FAILED,
+                 EventTypes.CHILD_WORKFLOW_EXECUTION_COMPLETED,
+                 EventTypes.CHILD_WORKFLOW_EXECUTION_FAILED,
+                 EventTypes.CHILD_WORKFLOW_EXECUTION_CANCELED,
+                 EventTypes.CHILD_WORKFLOW_EXECUTION_TIMED_OUT,
+                 EventTypes.CHILD_WORKFLOW_EXECUTION_TERMINATED ->
+                    pendingChildren.remove(
+                            Json.longValue(data, HistoryFields.INITIATED_EVENT_ID, 0));
+            case EventTypes.UPSERT_WORKFLOW_SEARCH_ATTRIBUTES -> {
+                Object attrs = data.get(HistoryFields.SEARCH_ATTRIBUTES);
+                if (attrs instanceof Map<?, ?> map) {
+                    for (Map.Entry<?, ?> entry : map.entrySet()) {
+                        if (entry.getKey() != null && entry.getValue() != null) {
+                            searchAttributes.put(entry.getKey().toString(), entry.getValue());
+                        }
+                    }
                 }
             }
             case EventTypes.WORKFLOW_TASK_SCHEDULED -> {
@@ -308,6 +583,15 @@ final class WorkflowState {
         state.put(HistoryFields.STICKY_SCHEDULE_TO_START_TIMEOUT_MS, stickyTimeoutMs);
         state.put(HistoryFields.WORKFLOW_TASK_TIMEOUT_MS, workflowTaskTimeoutMs);
         state.put(HistoryFields.LAST_STARTED_EVENT_ID, lastStartedEventId);
+        state.put(HistoryFields.CANCEL_REQUESTED_FLAG, cancelRequested);
+        state.put(HistoryFields.CANCEL_REQUESTED_EVENT_ID, cancelRequestedEventId);
+        state.put(HistoryFields.PARENT_WORKFLOW_ID, parentWorkflowId);
+        state.put(
+                HistoryFields.PARENT_RUN_ID, parentRunId == null ? null : parentRunId.toString());
+        state.put(HistoryFields.PARENT_INITIATED_EVENT_ID, parentInitiatedEventId);
+        state.put(HistoryFields.WORKFLOW_RUN_TIMEOUT_MS, workflowRunTimeoutMs);
+        state.put(HistoryFields.WORKFLOW_EXECUTION_TIMEOUT_MS, workflowExecutionTimeoutMs);
+        state.put(HistoryFields.SEARCH_ATTRIBUTES, new LinkedHashMap<>(searchAttributes));
         if (openWorkflowTask == null) {
             state.put(HistoryFields.OPEN_WORKFLOW_TASK, null);
         } else {
@@ -373,6 +657,46 @@ final class WorkflowState {
             activities.add(item);
         }
         state.put(HistoryFields.PENDING_ACTIVITIES, activities);
+        List<Map<String, Object>> timers = new ArrayList<>();
+        for (PendingTimer timer : pendingTimers.values()) {
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put(HistoryFields.TIMER_ID, timer.timerId());
+            item.put(HistoryFields.STARTED_EVENT_ID, timer.startedEventId());
+            item.put(HistoryFields.FIRE_AT, instantText(timer.fireAt()));
+            item.put(HistoryFields.START_TO_FIRE_TIMEOUT_MS, timer.timeoutMs());
+            item.put(HistoryFields.IDENTITY, timer.identity());
+            timers.add(item);
+        }
+        state.put(HistoryFields.PENDING_TIMERS, timers);
+        List<Map<String, Object>> children = new ArrayList<>();
+        for (PendingChild child : pendingChildren.values()) {
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put(HistoryFields.INITIATED_EVENT_ID, child.initiatedEventId());
+            item.put(HistoryFields.CHILD_WORKFLOW_ID, child.childWorkflowId());
+            item.put(HistoryFields.WORKFLOW_TYPE, child.workflowType());
+            item.put(HistoryFields.TASK_QUEUE, child.taskQueue());
+            item.put(HistoryFields.PARENT_CLOSE_POLICY, child.parentClosePolicy());
+            item.put(HistoryFields.STARTED, child.started());
+            item.put(HistoryFields.RUN_ID, child.runId() == null ? null : child.runId().toString());
+            children.add(item);
+        }
+        state.put(HistoryFields.PENDING_CHILDREN, children);
+        List<Map<String, Object>> updateList = new ArrayList<>();
+        for (UpdateRecord update : updates.values()) {
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put(HistoryFields.UPDATE_ID, update.updateId());
+            item.put(HistoryFields.UPDATE_NAME, update.name());
+            item.put(HistoryFields.INPUT, update.input());
+            item.put(HistoryFields.REQUEST_ID, update.requestId());
+            item.put(HistoryFields.UPDATE_STATUS, update.status());
+            item.put(HistoryFields.RESULT, update.result());
+            item.put(HistoryFields.FAILURE, update.failure());
+            item.put(HistoryFields.ACCEPTED_EVENT_ID, update.acceptedEventId());
+            item.put(HistoryFields.COMPLETED_EVENT_ID, update.completedEventId());
+            item.put(HistoryFields.REJECTED_EVENT_ID, update.rejectedEventId());
+            updateList.add(item);
+        }
+        state.put(HistoryFields.UPDATES, updateList);
         return Json.write(state);
     }
 
@@ -391,6 +715,83 @@ final class WorkflowState {
                         HistoryFields.WORKFLOW_TASK_TIMEOUT_MS,
                         HistorySupport.DEFAULT_WORKFLOW_TASK_TIMEOUT_MS);
         lastStartedEventId = Json.longValue(state, HistoryFields.LAST_STARTED_EVENT_ID, 0);
+        cancelRequested = Json.boolValue(state, HistoryFields.CANCEL_REQUESTED_FLAG, false);
+        cancelRequestedEventId = Json.longValue(state, HistoryFields.CANCEL_REQUESTED_EVENT_ID, 0);
+        parentWorkflowId = Json.string(state, HistoryFields.PARENT_WORKFLOW_ID);
+        parentRunId = parseUuid(Json.string(state, HistoryFields.PARENT_RUN_ID));
+        parentInitiatedEventId =
+                Json.longValue(state, HistoryFields.PARENT_INITIATED_EVENT_ID, 0);
+        workflowRunTimeoutMs = Json.longValue(state, HistoryFields.WORKFLOW_RUN_TIMEOUT_MS, 0);
+        workflowExecutionTimeoutMs =
+                Json.longValue(state, HistoryFields.WORKFLOW_EXECUTION_TIMEOUT_MS, 0);
+        Object snapshotAttrs = state.get(HistoryFields.SEARCH_ATTRIBUTES);
+        if (snapshotAttrs instanceof Map<?, ?> map) {
+            for (Map.Entry<?, ?> entry : map.entrySet()) {
+                if (entry.getKey() != null) {
+                    searchAttributes.put(entry.getKey().toString(), entry.getValue());
+                }
+            }
+        }
+        Object timersValue = state.get(HistoryFields.PENDING_TIMERS);
+        if (timersValue instanceof List<?> list) {
+            for (Object itemValue : list) {
+                if (itemValue instanceof Map<?, ?> itemMap) {
+                    Map<String, Object> item = (Map<String, Object>) itemMap;
+                    String timerId = Json.requiredString(item, HistoryFields.TIMER_ID);
+                    pendingTimers.put(
+                            timerId,
+                            new PendingTimer(
+                                    timerId,
+                                    Json.longValue(item, HistoryFields.STARTED_EVENT_ID, 0),
+                                    parseInstant(Json.string(item, HistoryFields.FIRE_AT)),
+                                    Json.longValue(
+                                            item, HistoryFields.START_TO_FIRE_TIMEOUT_MS, 0),
+                                    Json.string(item, HistoryFields.IDENTITY)));
+                }
+            }
+        }
+        Object childrenValue = state.get(HistoryFields.PENDING_CHILDREN);
+        if (childrenValue instanceof List<?> list) {
+            for (Object itemValue : list) {
+                if (itemValue instanceof Map<?, ?> itemMap) {
+                    Map<String, Object> item = (Map<String, Object>) itemMap;
+                    long initiatedId =
+                            Json.longValue(item, HistoryFields.INITIATED_EVENT_ID, 0);
+                    pendingChildren.put(
+                            initiatedId,
+                            new PendingChild(
+                                    initiatedId,
+                                    Json.string(item, HistoryFields.CHILD_WORKFLOW_ID),
+                                    Json.string(item, HistoryFields.WORKFLOW_TYPE),
+                                    Json.string(item, HistoryFields.TASK_QUEUE),
+                                    Json.string(item, HistoryFields.PARENT_CLOSE_POLICY),
+                                    Json.boolValue(item, HistoryFields.STARTED, false),
+                                    parseUuid(Json.string(item, HistoryFields.RUN_ID))));
+                }
+            }
+        }
+        Object updatesValue = state.get(HistoryFields.UPDATES);
+        if (updatesValue instanceof List<?> list) {
+            for (Object itemValue : list) {
+                if (itemValue instanceof Map<?, ?> itemMap) {
+                    Map<String, Object> item = (Map<String, Object>) itemMap;
+                    String updateId = Json.requiredString(item, HistoryFields.UPDATE_ID);
+                    updates.put(
+                            updateId,
+                            new UpdateRecord(
+                                    updateId,
+                                    Json.string(item, HistoryFields.UPDATE_NAME),
+                                    item.get(HistoryFields.INPUT),
+                                    Json.string(item, HistoryFields.REQUEST_ID),
+                                    Json.string(item, HistoryFields.UPDATE_STATUS),
+                                    item.get(HistoryFields.RESULT),
+                                    item.get(HistoryFields.FAILURE),
+                                    Json.longValue(item, HistoryFields.ACCEPTED_EVENT_ID, 0),
+                                    Json.longValue(item, HistoryFields.COMPLETED_EVENT_ID, 0),
+                                    Json.longValue(item, HistoryFields.REJECTED_EVENT_ID, 0)));
+                }
+            }
+        }
         Object taskValue = state.get(HistoryFields.OPEN_WORKFLOW_TASK);
         if (taskValue instanceof Map<?, ?> taskMap) {
             Map<String, Object> task = (Map<String, Object>) taskMap;
@@ -589,6 +990,34 @@ final class WorkflowState {
                     cancelRequested);
         }
 
+        PendingActivity withCancelRequested() {
+            return new PendingActivity(
+                    activityId,
+                    activityType,
+                    taskQueue,
+                    scheduledEventId,
+                    attempt,
+                    started,
+                    startedEventId,
+                    input,
+                    scheduleToStartTimeoutMs,
+                    startToCloseTimeoutMs,
+                    scheduleToCloseTimeoutMs,
+                    heartbeatTimeoutMs,
+                    retryPolicyJson,
+                    idempotencyKey,
+                    scheduledTime,
+                    startedTime,
+                    heartbeatAt,
+                    heartbeatDetails,
+                    lastFailure,
+                    matchingTaskId,
+                    queueName,
+                    partitionKey,
+                    retryAt,
+                    true);
+        }
+
         PendingActivity withRetryWait(
                 int newAttempt,
                 Instant nextAttemptAt,
@@ -620,5 +1049,36 @@ final class WorkflowState {
                     nextAttemptAt,
                     cancelRequested);
         }
+    }
+
+    record PendingTimer(
+            String timerId,
+            long startedEventId,
+            Instant fireAt,
+            long timeoutMs,
+            String identity) {
+    }
+
+    record PendingChild(
+            long initiatedEventId,
+            String childWorkflowId,
+            String workflowType,
+            String taskQueue,
+            String parentClosePolicy,
+            boolean started,
+            UUID runId) {
+    }
+
+    record UpdateRecord(
+            String updateId,
+            String name,
+            Object input,
+            String requestId,
+            String status,
+            Object result,
+            Object failure,
+            long acceptedEventId,
+            long completedEventId,
+            long rejectedEventId) {
     }
 }

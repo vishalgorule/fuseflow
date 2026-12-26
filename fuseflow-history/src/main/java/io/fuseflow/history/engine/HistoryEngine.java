@@ -1,7 +1,12 @@
 package io.fuseflow.history.engine;
 
+import io.fuseflow.history.error.HistoryException;
 import io.fuseflow.history.matching.MatchingStub;
 import io.fuseflow.history.model.PollActivityTaskRequest;
+import io.fuseflow.history.model.QueryWorkflowResult;
+import io.fuseflow.history.model.SignalWorkflowRequest;
+import io.fuseflow.history.model.UpdateWorkflowRequest;
+import io.fuseflow.history.model.UpdateWorkflowResult;
 import io.fuseflow.history.model.PollWorkflowTaskRequest;
 import io.fuseflow.history.model.PolledActivityTask;
 import io.fuseflow.history.model.PolledWorkflowTask;
@@ -16,7 +21,9 @@ import io.fuseflow.persistence.spi.ExecutionStore;
 import io.fuseflow.persistence.spi.MetadataStore;
 import io.fuseflow.persistence.spi.ShardMap;
 import io.fuseflow.persistence.spi.VisibilityStore;
+import io.fuseflow.persistence.spi.model.CurrentExecution;
 import io.fuseflow.persistence.spi.model.TaskQueueMetadata;
+import io.fuseflow.persistence.spi.model.WorkflowStatus;
 
 import java.time.Clock;
 import java.time.Duration;
@@ -40,6 +47,8 @@ public final class HistoryEngine {
     private final WorkflowTaskHandler workflowTasks;
     private final ActivityTaskHandler activityTasks;
     private final ShardTaskProcessor shardTasks;
+    private final SignalWorkflowHandler signals;
+    private final UpdateWorkflowHandler updates;
 
     public HistoryEngine(
             ExecutionStore executionStore,
@@ -65,9 +74,13 @@ public final class HistoryEngine {
         this.workflowStarter = new WorkflowStarter(metadataStore, support);
         this.workflowQueries = new WorkflowQueryHandler(support);
         this.workflowTerminator = new TerminateWorkflowHandler(support);
-        this.workflowTasks = new WorkflowTaskHandler(support);
+        UpdateCoordinator updateCoordinator = new UpdateCoordinator();
+        this.workflowTasks =
+                new WorkflowTaskHandler(support, updateCoordinator, workflowQueries);
         this.activityTasks = new ActivityTaskHandler(support);
         this.shardTasks = new ShardTaskProcessor(support);
+        this.signals = new SignalWorkflowHandler(support);
+        this.updates = new UpdateWorkflowHandler(support, updateCoordinator);
     }
 
     public HistoryEngine(
@@ -103,6 +116,110 @@ public final class HistoryEngine {
 
     public WorkflowHistory getWorkflowTaskHistory(String taskToken, String nextPageToken) {
         return workflowTasks.historyForTask(taskToken, nextPageToken);
+    }
+
+    public void signalWorkflow(SignalWorkflowRequest request) {
+        signals.signal(request);
+    }
+
+    public StartWorkflowResult signalWithStart(
+            StartWorkflowRequest start, String signalName, Object signalInput) {
+        if (start == null) {
+            throw new HistoryException(
+                    HistoryException.Code.INVALID_ARGUMENT, "Start request is required");
+        }
+        HistorySupport.requireText(signalName, "signalName");
+        int shardId = support.shardIdFor(start.namespaceId(), start.workflowId());
+        CurrentExecution current =
+                support.executionStore()
+                        .getCurrentExecution(shardId, start.namespaceId(), start.workflowId());
+        if (current != null && current.status() == WorkflowStatus.RUNNING) {
+            signals.signal(
+                    new SignalWorkflowRequest(
+                            start.namespaceId(),
+                            start.workflowId(),
+                            current.runId(),
+                            signalName,
+                            signalInput,
+                            start.requestId(),
+                            start.identity()));
+            return new StartWorkflowResult(
+                    start.namespaceId(), start.workflowId(), current.runId(), false);
+        }
+        try {
+            StartWorkflowResult result = workflowStarter.start(start);
+            signals.signal(
+                    new SignalWorkflowRequest(
+                            start.namespaceId(),
+                            start.workflowId(),
+                            result.runId(),
+                            signalName,
+                            signalInput,
+                            start.requestId(),
+                            start.identity()));
+            return result;
+        } catch (HistoryException e) {
+            if (e.code() == HistoryException.Code.ALREADY_EXISTS) {
+                CurrentExecution existing =
+                        support.executionStore()
+                                .getCurrentExecution(
+                                        shardId, start.namespaceId(), start.workflowId());
+                if (existing != null && existing.status() == WorkflowStatus.RUNNING) {
+                    signals.signal(
+                            new SignalWorkflowRequest(
+                                    start.namespaceId(),
+                                    start.workflowId(),
+                                    existing.runId(),
+                                    signalName,
+                                    signalInput,
+                                    start.requestId(),
+                                    start.identity()));
+                    return new StartWorkflowResult(
+                            start.namespaceId(),
+                            start.workflowId(),
+                            existing.runId(),
+                            false);
+                }
+            }
+            throw e;
+        }
+    }
+
+    public void requestCancelWorkflow(
+            UUID namespaceId,
+            String workflowId,
+            UUID runId,
+            String cause,
+            String identity) {
+        signals.requestCancel(namespaceId, workflowId, runId, cause, identity);
+    }
+
+    public QueryWorkflowResult queryWorkflow(
+            UUID namespaceId,
+            String workflowId,
+            UUID runId,
+            String queryType,
+            Object queryArgs,
+            String consistency,
+            String queryRejectCondition,
+            Duration timeout) {
+        return workflowQueries.query(
+                namespaceId,
+                workflowId,
+                runId,
+                queryType,
+                queryArgs,
+                consistency,
+                queryRejectCondition,
+                timeout);
+    }
+
+    public void respondQueryTaskCompleted(String queryId, Object result, Object failure) {
+        workflowQueries.respondQueryCompleted(queryId, result, failure);
+    }
+
+    public UpdateWorkflowResult updateWorkflow(UpdateWorkflowRequest request) {
+        return updates.update(request);
     }
 
     public void terminateWorkflow(

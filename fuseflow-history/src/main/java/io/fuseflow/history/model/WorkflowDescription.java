@@ -23,7 +23,18 @@ public record WorkflowDescription(
         String memoJson,
         String searchAttributesJson,
         PendingWorkflowTask pendingWorkflowTask,
-        List<PendingActivity> pendingActivities) {
+        List<PendingActivity> pendingActivities,
+        boolean cancelRequested,
+        List<PendingChild> pendingChildren,
+        List<PendingTimer> pendingTimers,
+        List<PendingUpdate> pendingUpdates) {
+
+    public WorkflowDescription {
+        pendingActivities = pendingActivities == null ? List.of() : List.copyOf(pendingActivities);
+        pendingChildren = pendingChildren == null ? List.of() : List.copyOf(pendingChildren);
+        pendingTimers = pendingTimers == null ? List.of() : List.copyOf(pendingTimers);
+        pendingUpdates = pendingUpdates == null ? List.of() : List.copyOf(pendingUpdates);
+    }
 
     public record PendingWorkflowTask(
             long scheduledEventId, long startedEventId, int attempt, String taskQueue, boolean started) {
@@ -37,5 +48,20 @@ public record WorkflowDescription(
             long scheduledEventId,
             long startedEventId,
             boolean started) {
+    }
+
+    public record PendingChild(
+            String childWorkflowId,
+            String workflowType,
+            String taskQueue,
+            String parentClosePolicy,
+            boolean started,
+            UUID runId) {
+    }
+
+    public record PendingTimer(String timerId, Instant fireAt) {
+    }
+
+    public record PendingUpdate(String updateId, String name, String status) {
     }
 }

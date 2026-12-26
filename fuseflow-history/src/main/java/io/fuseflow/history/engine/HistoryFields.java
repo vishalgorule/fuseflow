@@ -62,6 +62,42 @@ final class HistoryFields {
     static final String MATCHING_QUEUE_NAME = "queueName";
     static final String MATCHING_PARTITION_KEY = "partitionKey";
     static final String ERROR_TYPE = "errorType";
+    static final String SIGNAL_NAME = "signalName";
+    static final String REQUEST_ID = "requestId";
+    static final String TIMER_ID = "timerId";
+    static final String FIRE_AT = "fireAt";
+    static final String START_TO_FIRE_TIMEOUT_MS = "startToFireTimeoutMs";
+    static final String UPDATE_ID = "updateId";
+    static final String UPDATE_NAME = "updateName";
+    static final String UPDATE_STAGE = "stage";
+    static final String CHILD_WORKFLOW_ID = "childWorkflowId";
+    static final String PARENT_WORKFLOW_ID = "parentWorkflowId";
+    static final String PARENT_RUN_ID = "parentRunId";
+    static final String PARENT_INITIATED_EVENT_ID = "parentInitiatedEventId";
+    static final String PARENT_CLOSE_POLICY = "parentClosePolicy";
+    static final String INITIATED_EVENT_ID = "initiatedEventId";
+    static final String NEW_RUN_ID = "newRunId";
+    static final String CONTINUED_FROM_RUN_ID = "continuedFromRunId";
+    static final String CONTINUED_AS_NEW = "continuedAsNew";
+    static final String PENDING_TIMERS = "pendingTimers";
+    static final String PENDING_CHILDREN = "pendingChildren";
+    static final String UPDATES = "updates";
+    static final String CANCEL_REQUESTED_FLAG = "cancelRequested";
+    static final String CANCEL_REQUESTED_EVENT_ID = "cancelRequestedEventId";
+    static final String CHILD_STATUS = "childStatus";
+    static final String PARENT_NOTIFY = "parentNotify";
+    static final String RESULT_VALUE = "result";
+    static final String FAILURE_VALUE = "failure";
+    static final String UPDATE_STATUS = "updateStatus";
+    static final String ACCEPTED_EVENT_ID = "acceptedEventId";
+    static final String COMPLETED_EVENT_ID = "completedEventId";
+    static final String REJECTED_EVENT_ID = "rejectedEventId";
+    static final String UPDATE_REQUESTED = "REQUESTED";
+    static final String UPDATE_ACCEPTED = "ACCEPTED";
+    static final String UPDATE_COMPLETED = "COMPLETED";
+    static final String UPDATE_REJECTED = "REJECTED";
+    static final String MARKER_NAME = "markerName";
+    static final String MARKER_DETAILS = "details";
 
     private HistoryFields() {
     }

@@ -23,6 +23,7 @@ import java.util.UUID;
 final class FakeMetadataStore implements MetadataStore {
 
     private final Map<UUID, Namespace> namespaces = new LinkedHashMap<>();
+    private final Map<String, SearchAttribute> searchAttributes = new LinkedHashMap<>();
 
     void registerNamespace(UUID namespaceId, String name) {
         namespaces.put(
@@ -72,17 +73,18 @@ final class FakeMetadataStore implements MetadataStore {
 
     @Override
     public SearchAttribute registerSearchAttribute(SearchAttribute attribute) {
-        throw new UnsupportedOperationException();
+        searchAttributes.put(attribute.name(), attribute);
+        return attribute;
     }
 
     @Override
     public List<SearchAttribute> listSearchAttributes() {
-        return List.of();
+        return List.copyOf(searchAttributes.values());
     }
 
     @Override
     public void removeSearchAttribute(String name) {
-        throw new UnsupportedOperationException();
+        searchAttributes.remove(name);
     }
 
     @Override

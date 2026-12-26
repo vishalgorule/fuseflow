@@ -174,7 +174,7 @@ final class ActivityTaskHandler {
                     pending != null ? pending.input() : payload.get(MatchingFields.INPUT);
             Object heartbeatDetails =
                     pending == null ? null : pending.heartbeatDetails();
-            boolean cancelRequested = pending != null && pending.cancelRequested();
+            boolean cancelRequested = state.shouldCancelActivity(pending);
             String retryPolicyJson =
                     pending != null
                             ? pending.retryPolicyJson()
@@ -389,7 +389,7 @@ final class ActivityTaskHandler {
                                         now))
                         .build();
         support.apply(update);
-        return pending.cancelRequested();
+        return state.shouldCancelActivity(pending);
     }
 
     void respondCompletedById(

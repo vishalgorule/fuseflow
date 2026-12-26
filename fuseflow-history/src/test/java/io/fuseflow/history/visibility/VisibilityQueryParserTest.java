@@ -37,20 +37,40 @@ class VisibilityQueryParserTest {
     }
 
     @Test
+    void parsesQuotedKeywordListAndBooleanClauses() {
+        VisibilityQuery query =
+                VisibilityQueryParser.parse(
+                        "Tag = 'priority' AND Active = true AND Parenthesized = 'x'",
+                        Map.of(
+                                "Tag", SearchAttributeType.KEYWORD_LIST,
+                                "Active", SearchAttributeType.BOOL,
+                                "Parenthesized", SearchAttributeType.KEYWORD));
+        assertEquals(3, query.attributes().size());
+        assertEquals("priority", query.attributes().get(0).value().listValues().get(0));
+        assertEquals("true", query.attributes().get(1).value().boolValue().toString());
+
+        VisibilityQuery grouped =
+                VisibilityQueryParser.parse(
+                        "(WorkflowId = 'a' OR WorkflowId = 'b') AND NOT ExecutionStatus = 'FAILED'",
+                        Map.of());
+        assertTrue(grouped.expression() instanceof VisibilityQuery.And);
+    }
+
+    @Test
     void returnsAllForBlankQuery() {
         VisibilityQuery query = VisibilityQueryParser.parse("  ", Map.of());
         assertEquals(VisibilityQuery.all(), query);
     }
 
     @Test
-    void rejectsOrAndUnknownSearchAttribute() {
-        HistoryException or =
-                assertThrows(
-                        HistoryException.class,
-                        () ->
-                                VisibilityQueryParser.parse(
-                                        "WorkflowId = 'a' OR WorkflowId = 'b'", Map.of()));
-        assertEquals(Code.INVALID_ARGUMENT, or.code());
+    void parsesOrAndRejectsUnknownSearchAttribute() {
+        VisibilityQuery query =
+                VisibilityQueryParser.parse(
+                        "WorkflowId = 'a' OR WorkflowId = 'b'", Map.of());
+        assertTrue(query.expression() instanceof VisibilityQuery.Or);
+        VisibilityQuery.Or or = (VisibilityQuery.Or) query.expression();
+        assertTrue(or.left() instanceof VisibilityQuery.Comparison);
+        assertTrue(or.right() instanceof VisibilityQuery.Comparison);
 
         HistoryException unknown =
                 assertThrows(

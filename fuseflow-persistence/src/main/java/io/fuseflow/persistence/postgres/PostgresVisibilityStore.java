@@ -9,6 +9,7 @@ import io.fuseflow.persistence.spi.model.VisibilityPage;
 import io.fuseflow.persistence.spi.model.VisibilityQuery;
 import io.fuseflow.persistence.spi.model.VisibilityQuery.AttributeOp;
 import io.fuseflow.persistence.spi.model.VisibilityQuery.AttributePredicate;
+import io.fuseflow.persistence.spi.model.VisibilityQuery.Expr;
 import io.fuseflow.persistence.spi.model.VisibilityRecord;
 import io.fuseflow.persistence.spi.model.WorkflowStatus;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -67,6 +68,7 @@ public final class PostgresVisibilityStore implements VisibilityStore {
     private static String sqlOperator(AttributeOp op) {
         return switch (op) {
             case EQ -> "=";
+            case NE -> "<>";
             case GT -> ">";
             case GTE -> ">=";
             case LT -> "<";
@@ -235,6 +237,19 @@ public final class PostgresVisibilityStore implements VisibilityStore {
     }
 
     @Override
+    public boolean isSearchAttributeInUse(String name) {
+        return tx.execute(
+                status ->
+                        jdbc.sql(
+                                        "SELECT EXISTS (SELECT 1 FROM "
+                                                + schema
+                                                + ".visibility_attributes WHERE attr_name = :name)")
+                                .param("name", name)
+                                .query((rs, rowNum) -> rs.getBoolean(1))
+                                .single());
+    }
+
+    @Override
     public void delete(UUID namespaceId, String workflowId, UUID runId) {
         tx.execute(
                 status -> {
@@ -357,6 +372,12 @@ public final class PostgresVisibilityStore implements VisibilityStore {
             StringBuilder sql, List<Object> params, UUID namespaceId, VisibilityQuery query) {
         sql.append("v.namespace_id = ?");
         params.add(namespaceId);
+        if (query.expression() != null) {
+            sql.append(" AND (");
+            compileExpression(sql, params, query.expression());
+            sql.append(")");
+            return;
+        }
         if (query.workflowId() != null) {
             sql.append(" AND v.workflow_id = ?");
             params.add(query.workflowId());
@@ -424,6 +445,169 @@ public final class PostgresVisibilityStore implements VisibilityStore {
         }
     }
 
+
+    private void compileExpression(StringBuilder sql, List<Object> params, Expr expression) {
+        if (expression instanceof VisibilityQuery.And and) {
+            sql.append("(");
+            compileExpression(sql, params, and.left());
+            sql.append(" AND ");
+            compileExpression(sql, params, and.right());
+            sql.append(")");
+        } else if (expression instanceof VisibilityQuery.Or or) {
+            sql.append("(");
+            compileExpression(sql, params, or.left());
+            sql.append(" OR ");
+            compileExpression(sql, params, or.right());
+            sql.append(")");
+        } else if (expression instanceof VisibilityQuery.Not not) {
+            sql.append("NOT (");
+            compileExpression(sql, params, not.operand());
+            sql.append(")");
+        } else if (expression instanceof VisibilityQuery.Comparison comparison) {
+            compileComparison(sql, params, comparison);
+        } else if (expression instanceof VisibilityQuery.In in) {
+            compileIn(sql, params, in);
+        } else {
+            throw new StoreException.InvalidArgument("Unsupported visibility expression");
+        }
+    }
+
+    private void compileComparison(
+            StringBuilder sql, List<Object> params, VisibilityQuery.Comparison comparison) {
+        String field = comparison.field();
+        String column = builtInColumn(field);
+        AttributeValue value = comparison.value();
+        if (value == null) {
+            throw new StoreException.InvalidArgument("Predicate value is required");
+        }
+        if (column != null) {
+            sql.append(column).append(' ').append(sqlOperator(comparison.op())).append(' ');
+            if (field.equals("RunId")) {
+                sql.append("CAST(? AS uuid)");
+                params.add(value.textValue());
+            } else if (field.equals("HistoryLength")) {
+                sql.append("?");
+                params.add(value.numberValue().longValue());
+            } else {
+                sql.append("?");
+                params.add(builtInParam(field, value));
+            }
+            return;
+        }
+        sql.append("EXISTS (SELECT 1 FROM ").append(schema)
+                .append(".visibility_attributes a WHERE a.namespace_id = v.namespace_id")
+                .append(" AND a.workflow_id = v.workflow_id AND a.run_id = v.run_id")
+                .append(" AND a.attr_name = ? AND ");
+        params.add(field);
+        appendAttributeComparison(sql, params, comparison.op(), value);
+        sql.append(')');
+    }
+
+    private void compileIn(StringBuilder sql, List<Object> params, VisibilityQuery.In in) {
+        String field = in.field();
+        String column = builtInColumn(field);
+        if (in.values().isEmpty()) {
+            throw new StoreException.InvalidArgument("IN list must not be empty");
+        }
+        if (column != null) {
+            sql.append(column).append(" IN (");
+            for (int i = 0; i < in.values().size(); i++) {
+                if (i > 0) {
+                    sql.append(", ");
+                }
+                AttributeValue value = in.values().get(i);
+                if (field.equals("RunId")) {
+                    sql.append("CAST(? AS uuid)");
+                    params.add(value.textValue());
+                } else if (field.equals("HistoryLength")) {
+                    sql.append("?");
+                    params.add(value.numberValue().longValue());
+                } else {
+                    sql.append("?");
+                    params.add(builtInParam(field, value));
+                }
+            }
+            sql.append(")");
+            return;
+        }
+        sql.append("EXISTS (SELECT 1 FROM ").append(schema)
+                .append(".visibility_attributes a WHERE a.namespace_id = v.namespace_id")
+                .append(" AND a.workflow_id = v.workflow_id AND a.run_id = v.run_id")
+                .append(" AND a.attr_name = ? AND ");
+        params.add(field);
+        AttributeValue first = in.values().get(0);
+        String valueColumn = attributeColumn(first.type());
+        sql.append(valueColumn).append(" IN (");
+        for (int i = 0; i < in.values().size(); i++) {
+            if (i > 0) {
+                sql.append(", ");
+            }
+            sql.append('?');
+            params.add(attributeParam(in.values().get(i)));
+        }
+        sql.append("))");
+    }
+
+    private void appendAttributeComparison(
+            StringBuilder sql, List<Object> params, AttributeOp op, AttributeValue value) {
+        String column = attributeColumn(value.type());
+        if (value.type() == io.fuseflow.persistence.spi.model.SearchAttribute.SearchAttributeType.TEXT
+                && op != AttributeOp.EQ
+                && op != AttributeOp.NE) {
+            throw new StoreException.InvalidArgument("Only = and != are supported for Text attributes");
+        }
+        if (value.type() == io.fuseflow.persistence.spi.model.SearchAttribute.SearchAttributeType.BOOL
+                && op != AttributeOp.EQ
+                && op != AttributeOp.NE) {
+            throw new StoreException.InvalidArgument("Only = and != are supported for Bool attributes");
+        }
+        sql.append(column).append(' ').append(sqlOperator(op)).append(" ?");
+        params.add(attributeParam(value));
+    }
+
+    private static String builtInColumn(String field) {
+        return switch (field) {
+            case "WorkflowId" -> "v.workflow_id";
+            case "RunId" -> "v.run_id";
+            case "WorkflowType" -> "v.workflow_type";
+            case "TaskQueue" -> "v.task_queue";
+            case "ExecutionStatus", "WorkflowStatus" -> "v.status";
+            case "StartTime" -> "v.start_time";
+            case "CloseTime" -> "v.close_time";
+            case "ExecutionTime" -> "v.execution_time";
+            case "HistoryLength" -> "v.history_length";
+            default -> null;
+        };
+    }
+
+    private static Object builtInParam(String field, AttributeValue value) {
+        return switch (field) {
+            case "WorkflowId", "WorkflowType", "TaskQueue" -> value.textValue();
+            case "ExecutionStatus", "WorkflowStatus" -> value.textValue();
+            case "StartTime", "CloseTime", "ExecutionTime" -> value.timeValue();
+            default -> value.numberValue();
+        };
+    }
+
+    private static String attributeColumn(
+            io.fuseflow.persistence.spi.model.SearchAttribute.SearchAttributeType type) {
+        return switch (type) {
+            case KEYWORD, KEYWORD_LIST, TEXT -> "a.value_text";
+            case INT, DOUBLE -> "a.value_num";
+            case BOOL -> "a.value_bool";
+            case DATETIME -> "a.value_time";
+        };
+    }
+
+    private static Object attributeParam(AttributeValue value) {
+        return switch (value.type()) {
+            case KEYWORD, KEYWORD_LIST, TEXT -> value.textValue();
+            case INT, DOUBLE -> value.numberValue();
+            case BOOL -> value.boolValue();
+            case DATETIME -> value.timeValue();
+        };
+    }
+
     private void appendKeyset(StringBuilder sql, List<Object> params, OrderBy orderBy, PageKey key) {
         if (key == null) {
             return;
@@ -468,6 +652,39 @@ public final class PostgresVisibilityStore implements VisibilityStore {
                 params.add(key.workflowId());
                 params.add(key.runId());
             }
+            case WORKFLOW_ID_DESC -> {
+                sql.append(" AND (v.workflow_id, v.run_id) < (?, ?)");
+                params.add(key.workflowId());
+                params.add(key.runId());
+            }
+            case EXECUTION_TIME_DESC -> {
+                sql.append(
+                        " AND (COALESCE(v.execution_time, v.start_time), v.workflow_id, v.run_id)"
+                                + " < (CAST(? AS timestamptz), ?, ?)");
+                params.add(Instant.ofEpochMilli(Long.parseLong(key.orderValue())));
+                params.add(key.workflowId());
+                params.add(key.runId());
+            }
+            case EXECUTION_TIME_ASC -> {
+                sql.append(
+                        " AND (COALESCE(v.execution_time, v.start_time), v.workflow_id, v.run_id)"
+                                + " > (CAST(? AS timestamptz), ?, ?)");
+                params.add(Instant.ofEpochMilli(Long.parseLong(key.orderValue())));
+                params.add(key.workflowId());
+                params.add(key.runId());
+            }
+            case HISTORY_LENGTH_DESC -> {
+                sql.append(" AND (v.history_length, v.workflow_id, v.run_id) < (?, ?, ?)");
+                params.add(Long.parseLong(key.orderValue()));
+                params.add(key.workflowId());
+                params.add(key.runId());
+            }
+            case HISTORY_LENGTH_ASC -> {
+                sql.append(" AND (v.history_length, v.workflow_id, v.run_id) > (?, ?, ?)");
+                params.add(Long.parseLong(key.orderValue()));
+                params.add(key.workflowId());
+                params.add(key.runId());
+            }
             default -> throw new StoreException.InvalidArgument("Unsupported order: " + orderBy);
         }
     }
@@ -483,6 +700,17 @@ public final class PostgresVisibilityStore implements VisibilityStore {
                     " ORDER BY COALESCE(v.close_time, 'infinity'::timestamptz) ASC,"
                             + " v.workflow_id ASC, v.run_id ASC");
             case WORKFLOW_ID_ASC -> sql.append(" ORDER BY v.workflow_id ASC, v.run_id ASC");
+            case WORKFLOW_ID_DESC -> sql.append(" ORDER BY v.workflow_id DESC, v.run_id DESC");
+            case EXECUTION_TIME_DESC -> sql.append(
+                    " ORDER BY COALESCE(v.execution_time, v.start_time) DESC,"
+                            + " v.workflow_id DESC, v.run_id DESC");
+            case EXECUTION_TIME_ASC -> sql.append(
+                    " ORDER BY COALESCE(v.execution_time, v.start_time) ASC,"
+                            + " v.workflow_id ASC, v.run_id ASC");
+            case HISTORY_LENGTH_DESC -> sql.append(
+                    " ORDER BY v.history_length DESC, v.workflow_id DESC, v.run_id DESC");
+            case HISTORY_LENGTH_ASC -> sql.append(
+                    " ORDER BY v.history_length ASC, v.workflow_id ASC, v.run_id ASC");
             default -> throw new StoreException.InvalidArgument("Unsupported order: " + orderBy);
         }
     }
@@ -508,6 +736,13 @@ public final class PostgresVisibilityStore implements VisibilityStore {
             case START_TIME_DESC, START_TIME_ASC -> orderValue = Long.toString(last.startTime().toEpochMilli());
             case CLOSE_TIME_DESC, CLOSE_TIME_ASC -> orderValue =
                     last.closeTime() == null ? "INF" : Long.toString(last.closeTime().toEpochMilli());
+            case EXECUTION_TIME_DESC, EXECUTION_TIME_ASC -> orderValue =
+                    Long.toString(
+                            (last.executionTime() == null ? last.startTime() : last.executionTime())
+                                    .toEpochMilli());
+            case HISTORY_LENGTH_DESC, HISTORY_LENGTH_ASC -> orderValue =
+                    Long.toString(last.historyLength());
+            case WORKFLOW_ID_ASC, WORKFLOW_ID_DESC -> orderValue = "";
             default -> orderValue = "";
         }
         return B64.encodeToString(orderBy.name().getBytes(StandardCharsets.UTF_8))

@@ -4,6 +4,7 @@ import io.fuseflow.history.json.Json;
 import io.fuseflow.history.matching.ActivityTaskRequest;
 import io.fuseflow.history.matching.MatchingFields;
 import io.fuseflow.history.matching.MatchingStub;
+import io.fuseflow.history.matching.QueryTaskRequest;
 import io.fuseflow.history.matching.WorkflowTaskRequest;
 import io.fuseflow.history.model.PollActivityTaskRequest;
 import io.fuseflow.history.model.PollWorkflowTaskRequest;
@@ -31,6 +32,7 @@ final class FakeMatchingStub implements MatchingStub {
     FakeMatchingStub() {
         queues.put(MatchingTaskKind.WORKFLOW, new LinkedHashMap<>());
         queues.put(MatchingTaskKind.ACTIVITY, new LinkedHashMap<>());
+        queues.put(MatchingTaskKind.QUERY, new LinkedHashMap<>());
     }
 
     void failEnqueue(boolean value) {
@@ -117,12 +119,50 @@ final class FakeMatchingStub implements MatchingStub {
     }
 
     @Override
+    public void enqueueQueryTask(QueryTaskRequest request) {
+        if (failEnqueue) {
+            throw new RuntimeException("Matching is unavailable");
+        }
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put(MatchingFields.NAMESPACE_ID, request.namespaceId().toString());
+        payload.put(MatchingFields.WORKFLOW_ID, request.workflowId());
+        payload.put(MatchingFields.RUN_ID, request.runId().toString());
+        payload.put(MatchingFields.TASK_QUEUE, request.queueName());
+        payload.put(MatchingFields.QUERY_ID, request.queryId());
+        payload.put(MatchingFields.QUERY_TYPE, request.queryType());
+        payload.put(MatchingFields.QUERY_ARGS, request.queryArgs());
+        payload.put(MatchingFields.STRONG, request.strong());
+        MatchingTask task =
+                MatchingTask.builder()
+                        .namespaceId(request.namespaceId())
+                        .queueName(request.queueName())
+                        .partitionKey(
+                                "normal:"
+                                        + Math.floorMod(request.workflowId().hashCode(), 4))
+                        .taskId(UUID.randomUUID())
+                        .kind(MatchingTaskKind.QUERY)
+                        .routingKey(request.workflowId())
+                        .payloadJson(Json.write(payload))
+                        .createdAt(Instant.now())
+                        .build();
+        queues.get(MatchingTaskKind.QUERY).put(task.taskId(), task);
+    }
+
+    @Override
     public Optional<MatchingTask> pollWorkflowTask(PollWorkflowTaskRequest request) {
         StickyAttributes sticky = request.stickyAttributes();
         String stickyKey = sticky == null ? null : "sticky:" + sticky.taskQueue();
         String partitionKey =
                 request.partition() == null ? null : "normal:" + request.partition();
-        return poll(MatchingTaskKind.WORKFLOW, stickyKey, partitionKey, request.identity());
+        if (request.queryOnly()) {
+            return poll(MatchingTaskKind.QUERY, null, partitionKey, request.identity());
+        }
+        Optional<MatchingTask> workflow =
+                poll(MatchingTaskKind.WORKFLOW, stickyKey, partitionKey, request.identity());
+        if (workflow.isPresent() || stickyKey != null) {
+            return workflow;
+        }
+        return poll(MatchingTaskKind.QUERY, null, partitionKey, request.identity());
     }
 
     @Override

@@ -13,11 +13,17 @@ service WorkflowService {
   rpc DescribeWorkflowExecution(DescribeWorkflowExecutionRequest) returns (DescribeWorkflowExecutionResponse);
   rpc GetWorkflowExecutionHistory(GetWorkflowExecutionHistoryRequest) returns (GetWorkflowExecutionHistoryResponse);
   rpc TerminateWorkflowExecution(TerminateWorkflowExecutionRequest) returns (TerminateWorkflowExecutionResponse);
+  rpc SignalWorkflowExecution(SignalWorkflowExecutionRequest) returns (SignalWorkflowExecutionResponse);
+  rpc SignalWithStartWorkflowExecution(SignalWithStartWorkflowExecutionRequest) returns (SignalWithStartWorkflowExecutionResponse);
+  rpc RequestCancelWorkflowExecution(RequestCancelWorkflowExecutionRequest) returns (RequestCancelWorkflowExecutionResponse);
+  rpc QueryWorkflow(QueryWorkflowRequest) returns (QueryWorkflowResponse);
+  rpc UpdateWorkflowExecution(UpdateWorkflowExecutionRequest) returns (UpdateWorkflowExecutionResponse);
 
   rpc PollWorkflowTaskQueue(PollWorkflowTaskQueueRequest) returns (PollWorkflowTaskQueueResponse);
   rpc GetWorkflowTaskHistory(GetWorkflowTaskHistoryRequest) returns (stream HistoryChunk);
   rpc RespondWorkflowTaskCompleted(RespondWorkflowTaskCompletedRequest) returns (RespondWorkflowTaskCompletedResponse);
   rpc RespondWorkflowTaskFailed(RespondWorkflowTaskFailedRequest) returns (RespondWorkflowTaskFailedResponse);
+  rpc RespondQueryTaskCompleted(RespondQueryTaskCompletedRequest) returns (RespondQueryTaskCompletedResponse);
 
   rpc PollActivityTaskQueue(PollActivityTaskQueueRequest) returns (PollActivityTaskQueueResponse);
   rpc RecordActivityTaskHeartbeat(RecordActivityTaskHeartbeatRequest) returns (RecordActivityTaskHeartbeatResponse);
@@ -99,6 +105,30 @@ message DescribeWorkflowExecutionResponse {
   bytes search_attributes_json = 12;
   PendingWorkflowTask pending_workflow_task = 13;
   repeated PendingActivity pending_activities = 14;
+  bool cancel_requested = 15;
+  repeated PendingChild pending_children = 16;
+  repeated PendingTimer pending_timers = 17;
+  repeated PendingUpdateInfo pending_updates = 18;
+}
+
+message PendingChild {
+  string child_workflow_id = 1;
+  string workflow_type = 2;
+  string task_queue = 3;
+  string parent_close_policy = 4;
+  bool started = 5;
+  string run_id = 6;
+}
+
+message PendingTimer {
+  string timer_id = 1;
+  google.protobuf.Timestamp fire_at = 2;
+}
+
+message PendingUpdateInfo {
+  string update_id = 1;
+  string name = 2;
+  string status = 3;
 }
 
 message GetWorkflowExecutionHistoryRequest {
@@ -171,6 +201,23 @@ message PollWorkflowTaskQueueResponse {
   string build_id = 9;
   string task_queue = 10;
   string sticky_queue_name = 11;
+  repeated PendingUpdate pending_updates = 12;
+  bool cancel_requested = 13;
+  QueryTask query = 14;
+}
+
+message PendingUpdate {
+  string update_id = 1;
+  string name = 2;
+  bytes input = 3;
+  string request_id = 4;
+}
+
+message QueryTask {
+  string query_id = 1;
+  string query_type = 2;
+  bytes query_args = 3;
+  bool strong = 4;
 }
 
 message GetWorkflowTaskHistoryRequest {
@@ -336,4 +383,96 @@ message DescribeTaskQueueResponse {
   repeated PollerInfo pollers = 8;
   google.protobuf.Timestamp oldest_ready_at = 9;
   bool no_poller_alert = 10;
+}
+
+message SignalWorkflowExecutionRequest {
+  string namespace = 1;
+  string workflow_id = 2;
+  string run_id = 3;
+  string signal_name = 4;
+  bytes input = 5;
+  string request_id = 6;
+  string identity = 7;
+}
+
+message SignalWorkflowExecutionResponse {
+}
+
+message SignalWithStartWorkflowExecutionRequest {
+  string namespace = 1;
+  string workflow_id = 2;
+  string workflow_type = 3;
+  string task_queue = 4;
+  bytes input = 5;
+  int64 workflow_execution_timeout_ms = 6;
+  int64 workflow_run_timeout_ms = 7;
+  int64 workflow_task_timeout_ms = 8;
+  string workflow_id_reuse_policy = 9;
+  string workflow_id_conflict_policy = 10;
+  string request_id = 11;
+  bytes memo = 12;
+  bytes search_attributes = 13;
+  string identity = 14;
+  string build_id = 15;
+  string signal_name = 16;
+  bytes signal_input = 17;
+}
+
+message SignalWithStartWorkflowExecutionResponse {
+  string namespace = 1;
+  string workflow_id = 2;
+  string run_id = 3;
+  bool started = 4;
+}
+
+message RequestCancelWorkflowExecutionRequest {
+  string namespace = 1;
+  string workflow_id = 2;
+  string run_id = 3;
+  string cause = 4;
+  string identity = 5;
+}
+
+message RequestCancelWorkflowExecutionResponse {
+}
+
+message QueryWorkflowRequest {
+  string namespace = 1;
+  WorkflowExecution execution = 2;
+  string query_type = 3;
+  bytes query_args = 4;
+  string consistency = 5;
+  string query_reject_condition = 6;
+  int64 timeout_ms = 7;
+}
+
+message QueryWorkflowResponse {
+  bytes result = 1;
+  bytes failure = 2;
+}
+
+message UpdateWorkflowExecutionRequest {
+  string namespace = 1;
+  WorkflowExecution execution = 2;
+  string update_id = 3;
+  string update_type = 4;
+  bytes input = 5;
+  string wait_for_stage = 6;
+  int64 timeout_ms = 7;
+}
+
+message UpdateWorkflowExecutionResponse {
+  string update_id = 1;
+  string stage = 2;
+  bytes result = 3;
+  bytes failure = 4;
+}
+
+message RespondQueryTaskCompletedRequest {
+  string query_id = 1;
+  bytes result = 2;
+  bytes failure = 3;
+}
+
+message RespondQueryTaskCompletedResponse {
 }

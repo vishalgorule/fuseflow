@@ -3,8 +3,12 @@ package io.fuseflow.api.grpc;
 import io.fuseflow.api.support.NamespaceLookup;
 import io.fuseflow.history.error.HistoryException;
 import io.fuseflow.history.error.HistoryException.Code;
+import io.fuseflow.history.visibility.SearchAttributes;
 import io.fuseflow.persistence.spi.MetadataStore;
+import io.fuseflow.persistence.spi.VisibilityStore;
 import io.fuseflow.persistence.spi.model.Namespace;
+import io.fuseflow.persistence.spi.model.SearchAttribute;
+import io.fuseflow.persistence.spi.model.SearchAttribute.SearchAttributeType;
 import io.fuseflow.persistence.spi.model.Namespace.NamespaceStatus;
 
 import io.grpc.stub.StreamObserver;
@@ -29,12 +33,17 @@ public class NamespaceGrpcService
             Pattern.compile("[A-Za-z0-9][A-Za-z0-9_-]{0,63}");
 
     private final MetadataStore metadataStore;
+    private final VisibilityStore visibilityStore;
     private final NamespaceLookup namespaceLookup;
     private final Clock clock;
 
     public NamespaceGrpcService(
-            MetadataStore metadataStore, NamespaceLookup namespaceLookup, Clock clock) {
+            MetadataStore metadataStore,
+            VisibilityStore visibilityStore,
+            NamespaceLookup namespaceLookup,
+            Clock clock) {
         this.metadataStore = metadataStore;
+        this.visibilityStore = visibilityStore;
         this.namespaceLookup = namespaceLookup;
         this.clock = clock;
     }
@@ -252,6 +261,22 @@ public class NamespaceGrpcService
         }
     }
 
+    private static SearchAttributeType parseSearchAttributeType(String value) {
+        if (value == null || value.isBlank()) {
+            throw new HistoryException(Code.INVALID_ARGUMENT, "Search attribute type is required");
+        }
+        try {
+            return SearchAttributeType.fromWire(value.trim());
+        } catch (IllegalArgumentException ignored) {
+            try {
+                return SearchAttributeType.valueOf(value.trim().toUpperCase());
+            } catch (IllegalArgumentException e) {
+                throw new HistoryException(
+                        Code.INVALID_ARGUMENT, "Unknown search attribute type: " + value);
+            }
+        }
+    }
+
     private static io.fuseflow.api.v1.Namespace toProto(Namespace namespace) {
         io.fuseflow.api.v1.Namespace.Builder builder =
                 io.fuseflow.api.v1.Namespace.newBuilder()
@@ -276,5 +301,81 @@ public class NamespaceGrpcService
             builder.setArchivalUri(namespace.archivalUri());
         }
         return builder.build();
+    }
+
+    @Override
+    public void addSearchAttributes(
+            io.fuseflow.api.v1.AddSearchAttributesRequest request,
+            StreamObserver<io.fuseflow.api.v1.AddSearchAttributesResponse> responseObserver) {
+        try {
+            if (request.getAttributesCount() == 0) {
+                throw new HistoryException(
+                        Code.INVALID_ARGUMENT, "At least one search attribute is required");
+            }
+            for (io.fuseflow.api.v1.SearchAttributeDefinition definition :
+                    request.getAttributesList()) {
+                SearchAttributeType type = parseSearchAttributeType(definition.getType());
+                SearchAttributes.validateRegistration(definition.getName(), type);
+                metadataStore.registerSearchAttribute(
+                        new SearchAttribute(definition.getName().trim(), type, clock.instant()));
+            }
+            io.fuseflow.api.v1.AddSearchAttributesResponse.Builder response =
+                    io.fuseflow.api.v1.AddSearchAttributesResponse.newBuilder();
+            for (SearchAttribute attribute : metadataStore.listSearchAttributes()) {
+                response.addAttributes(toProto(attribute));
+            }
+            responseObserver.onNext(response.build());
+            responseObserver.onCompleted();
+        } catch (RuntimeException e) {
+            responseObserver.onError(GrpcErrors.toStatus(e));
+        }
+    }
+
+    @Override
+    public void listSearchAttributes(
+            io.fuseflow.api.v1.ListSearchAttributesRequest request,
+            StreamObserver<io.fuseflow.api.v1.ListSearchAttributesResponse> responseObserver) {
+        try {
+            io.fuseflow.api.v1.ListSearchAttributesResponse.Builder response =
+                    io.fuseflow.api.v1.ListSearchAttributesResponse.newBuilder();
+            for (SearchAttribute attribute : metadataStore.listSearchAttributes()) {
+                response.addAttributes(toProto(attribute));
+            }
+            responseObserver.onNext(response.build());
+            responseObserver.onCompleted();
+        } catch (RuntimeException e) {
+            responseObserver.onError(GrpcErrors.toStatus(e));
+        }
+    }
+
+    @Override
+    public void removeSearchAttributes(
+            io.fuseflow.api.v1.RemoveSearchAttributesRequest request,
+            StreamObserver<io.fuseflow.api.v1.RemoveSearchAttributesResponse> responseObserver) {
+        try {
+            String name = request.getName() == null ? "" : request.getName().trim();
+            if (name.isEmpty()) {
+                throw new HistoryException(Code.INVALID_ARGUMENT, "Search attribute name is required");
+            }
+            if (visibilityStore.isSearchAttributeInUse(name)) {
+                throw new HistoryException(
+                        Code.FAILED_PRECONDITION,
+                        "Search attribute is in use by visibility records: " + name);
+            }
+            metadataStore.removeSearchAttribute(name);
+            responseObserver.onNext(
+                    io.fuseflow.api.v1.RemoveSearchAttributesResponse.newBuilder().build());
+            responseObserver.onCompleted();
+        } catch (RuntimeException e) {
+            responseObserver.onError(GrpcErrors.toStatus(e));
+        }
+    }
+
+    private static io.fuseflow.api.v1.SearchAttributeDefinition toProto(SearchAttribute attribute) {
+        return io.fuseflow.api.v1.SearchAttributeDefinition.newBuilder()
+                .setName(attribute.name())
+                .setType(attribute.type().wireName())
+                .setCreatedAt(GrpcSupport.timestamp(attribute.createdAt()))
+                .build();
     }
 }

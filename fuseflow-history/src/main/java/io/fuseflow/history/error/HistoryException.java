@@ -11,6 +11,7 @@ public class HistoryException extends RuntimeException {
         ALREADY_EXISTS,
         FAILED_PRECONDITION,
         RESOURCE_EXHAUSTED,
+        DEADLINE_EXCEEDED,
         UNAVAILABLE,
         OWNER_MISMATCH,
         NONDETERMINISTIC,

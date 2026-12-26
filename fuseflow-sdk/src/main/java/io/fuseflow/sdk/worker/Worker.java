@@ -10,6 +10,8 @@ import io.fuseflow.api.v1.PollActivityTaskQueueRequest;
 import io.fuseflow.api.v1.PollActivityTaskQueueResponse;
 import io.fuseflow.api.v1.PollWorkflowTaskQueueRequest;
 import io.fuseflow.api.v1.PollWorkflowTaskQueueResponse;
+import io.fuseflow.api.v1.QueryTask;
+import io.fuseflow.api.v1.RespondQueryTaskCompletedRequest;
 import io.fuseflow.api.v1.RecordActivityTaskHeartbeatRequest;
 import io.fuseflow.api.v1.RecordActivityTaskHeartbeatResponse;
 import io.fuseflow.api.v1.RespondActivityTaskCanceledByIdRequest;
@@ -42,6 +44,7 @@ import java.lang.reflect.Constructor;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
@@ -346,7 +349,9 @@ public final class Worker implements AutoCloseable {
                 PollWorkflowTaskQueueResponse response =
                         stub.withDeadlineAfter(POLL_DEADLINE_SECONDS, TimeUnit.SECONDS)
                                 .pollWorkflowTaskQueue(request.build());
-                if (!response.getTaskToken().isEmpty()) {
+                if (response.hasQuery()) {
+                    workflowPool.submit(() -> handleQueryTask(response));
+                } else if (!response.getTaskToken().isEmpty()) {
                     workflowPool.submit(() -> handleWorkflowTask(response));
                 }
             } catch (StatusRuntimeException e) {
@@ -391,7 +396,9 @@ public final class Worker implements AutoCloseable {
                 PollWorkflowTaskQueueResponse response =
                         stub.withDeadlineAfter(POLL_DEADLINE_SECONDS, TimeUnit.SECONDS)
                                 .pollWorkflowTaskQueue(request);
-                if (!response.getTaskToken().isEmpty()) {
+                if (response.hasQuery()) {
+                    workflowPool.submit(() -> handleQueryTask(response));
+                } else if (!response.getTaskToken().isEmpty()) {
                     workflowPool.submit(() -> handleWorkflowTask(response));
                 }
             } catch (StatusRuntimeException e) {
@@ -455,12 +462,17 @@ public final class Worker implements AutoCloseable {
     }
 
     private void handleWorkflowTask(PollWorkflowTaskQueueResponse response) {
+        if (response.hasQuery()) {
+            handleQueryTask(response);
+            return;
+        }
         String taskToken = response.getTaskToken();
         UUID runId = UUID.fromString(response.getWorkflowExecution().getRunId());
         boolean sticky = response.getWorkflowTask().getSticky();
         String failureCause = null;
         Map<String, Object> failure = null;
         List<ReplayCommand> commands = List.of();
+        List<ReplayCommand> updateCommands = List.of();
         boolean terminal = false;
         try {
             List<ReplayEvent> events = new ArrayList<>();
@@ -500,6 +512,7 @@ public final class Worker implements AutoCloseable {
                     failure = Map.of("message", "Worker has no cached state for sticky task");
                 } else {
                     commands = cached.resumeWithDelta(events);
+                    updateCommands = processPendingUpdates(cached, response.getPendingUpdatesList());
                     terminal = cached.isTerminal();
                     if (terminal) {
                         cache.remove(runId);
@@ -525,6 +538,7 @@ public final class Worker implements AutoCloseable {
                                     workflowClass,
                                     events);
                     commands = live.startTask();
+                    updateCommands = processPendingUpdates(live, response.getPendingUpdatesList());
                     terminal = live.isTerminal();
                     if (!terminal) {
                         cache.put(runId, live);
@@ -556,7 +570,9 @@ public final class Worker implements AutoCloseable {
                         RespondWorkflowTaskCompletedRequest.newBuilder()
                                 .setTaskToken(taskToken)
                                 .setIdentity(identity);
-                for (ReplayCommand command : commands) {
+                List<ReplayCommand> allCommands = new ArrayList<>(updateCommands);
+                allCommands.addAll(commands);
+                for (ReplayCommand command : allCommands) {
                     request.addCommands(
                             WorkerCommand.newBuilder()
                                     .setCommandType(command.commandType())
@@ -577,6 +593,116 @@ public final class Worker implements AutoCloseable {
                 log.log(Level.WARNING, "Failed to respond to workflow task: runId=" + runId, e);
             }
         }
+    }
+
+    private List<ReplayCommand> processPendingUpdates(
+            LiveWorkflow live, List<io.fuseflow.api.v1.PendingUpdate> pendingUpdates) {
+        if (pendingUpdates == null || pendingUpdates.isEmpty()) {
+            return List.of();
+        }
+        List<ReplayCommand> commands = new ArrayList<>(pendingUpdates.size());
+        for (io.fuseflow.api.v1.PendingUpdate update : pendingUpdates) {
+            Object input = null;
+            if (update.getInput() != null && !update.getInput().isEmpty()) {
+                input = JsonSupport.readJson(update.getInput().toStringUtf8());
+            }
+            commands.add(live.processUpdate(update.getUpdateId(), update.getName(), input));
+        }
+        return commands;
+    }
+
+    private void handleQueryTask(PollWorkflowTaskQueueResponse response) {
+        QueryTask query = response.getQuery();
+        String queryId = query.getQueryId();
+        boolean failed = false;
+        Object result = null;
+        Map<String, Object> failure = null;
+        LiveWorkflow temporary = null;
+        try {
+            UUID runId = UUID.fromString(response.getWorkflowExecution().getRunId());
+            Class<?> workflowClass = workflows.get(response.getWorkflowType());
+            if (workflowClass == null) {
+                failed = true;
+                failure =
+                        Map.of(
+                                "errorType", "UnknownWorkflowType",
+                                "message", "Unknown workflow type: " + response.getWorkflowType());
+            } else {
+                LiveWorkflow live = null;
+                if (query.getStrong()) {
+                    live =
+                            new LiveWorkflow(
+                                    runId,
+                                    response.getWorkflowExecution().getWorkflowId(),
+                                    response.getWorkflowType(),
+                                    workflowClass,
+                                    replayEvents(response.getHistoryList()));
+                    temporary = live;
+                    // Replay to rebuild the instance; query commands are never sent to history.
+                    live.startTask();
+                } else {
+                    LiveWorkflow cached = cache.get(runId);
+                    if (cached != null && cached.workflowType().equals(response.getWorkflowType())) {
+                        live = cached;
+                    } else {
+                        List<ReplayEvent> events = replayEvents(response.getHistoryList());
+                        if (!events.isEmpty()) {
+                            live =
+                                    new LiveWorkflow(
+                                            runId,
+                                            response.getWorkflowExecution().getWorkflowId(),
+                                            response.getWorkflowType(),
+                                            workflowClass,
+                                            events);
+                            temporary = live;
+                            live.startTask();
+                        }
+                    }
+                }
+                if (live != null) {
+                    Object args = null;
+                    if (query.getQueryArgs() != null && !query.getQueryArgs().isEmpty()) {
+                        args = JsonSupport.readJson(query.getQueryArgs().toStringUtf8());
+                    }
+                    result = live.handleQuery(query.getQueryType(), args);
+                } else {
+                    failed = true;
+                    failure =
+                            Map.of(
+                                    "errorType", "StickyStateMissing",
+                                    "message", "No cached workflow state for eventual query");
+                }
+            }
+        } catch (Throwable e) {
+            failed = true;
+            failure = failureData(e);
+        } finally {
+            if (temporary != null) {
+                temporary.close();
+            }
+        }
+        try {
+            RespondQueryTaskCompletedRequest.Builder request =
+                    RespondQueryTaskCompletedRequest.newBuilder().setQueryId(queryId);
+            if (failed) {
+                request.setFailure(jsonBytes(failure));
+            } else {
+                request.setResult(jsonBytes(result));
+            }
+            stub.respondQueryTaskCompleted(request.build());
+        } catch (RuntimeException e) {
+            if (running) {
+                log.log(Level.WARNING, "Failed to respond to query: queryId=" + queryId, e);
+            }
+        }
+    }
+
+    private static List<ReplayEvent> replayEvents(List<HistoryEvent> history) {
+        List<ReplayEvent> events = new ArrayList<>(history.size());
+        for (HistoryEvent event : history) {
+            events.add(toReplayEvent(event));
+        }
+        return events;
     }
 
     private void handleActivityTask(PollActivityTaskQueueResponse response) {
@@ -773,10 +899,16 @@ public final class Worker implements AutoCloseable {
     }
 
     private static ReplayEvent toReplayEvent(HistoryEvent event) {
+        com.google.protobuf.Timestamp timestamp = event.getEventTime();
+        Instant eventTime =
+                timestamp.getSeconds() == 0 && timestamp.getNanos() == 0
+                        ? null
+                        : Instant.ofEpochSecond(timestamp.getSeconds(), timestamp.getNanos());
         return new ReplayEvent(
                 event.getEventId(),
                 event.getEventType(),
-                JsonSupport.readMap(event.getData().toStringUtf8()));
+                JsonSupport.readMap(event.getData().toStringUtf8()),
+                eventTime);
     }
 
     private static Object readJsonValue(ByteString bytes) {

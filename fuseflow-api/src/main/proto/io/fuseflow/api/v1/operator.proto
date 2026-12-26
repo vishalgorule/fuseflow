@@ -15,6 +15,37 @@ service OperatorService {
   rpc UpdateNamespace(UpdateNamespaceRequest) returns (UpdateNamespaceResponse);
   rpc DeprecateNamespace(DeprecateNamespaceRequest) returns (DeprecateNamespaceResponse);
   rpc DeleteNamespace(DeleteNamespaceRequest) returns (DeleteNamespaceResponse);
+  rpc AddSearchAttributes(AddSearchAttributesRequest) returns (AddSearchAttributesResponse);
+  rpc ListSearchAttributes(ListSearchAttributesRequest) returns (ListSearchAttributesResponse);
+  rpc RemoveSearchAttributes(RemoveSearchAttributesRequest) returns (RemoveSearchAttributesResponse);
+}
+
+message SearchAttributeDefinition {
+  string name = 1;
+  string type = 2;
+  google.protobuf.Timestamp created_at = 3;
+}
+
+message AddSearchAttributesRequest {
+  repeated SearchAttributeDefinition attributes = 1;
+}
+
+message AddSearchAttributesResponse {
+  repeated SearchAttributeDefinition attributes = 1;
+}
+
+message ListSearchAttributesRequest {
+}
+
+message ListSearchAttributesResponse {
+  repeated SearchAttributeDefinition attributes = 1;
+}
+
+message RemoveSearchAttributesRequest {
+  string name = 1;
+}
+
+message RemoveSearchAttributesResponse {
 }
 
 message Namespace {

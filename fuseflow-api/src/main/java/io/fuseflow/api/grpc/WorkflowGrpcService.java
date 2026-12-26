@@ -8,6 +8,10 @@ import io.fuseflow.history.error.HistoryException;
 import io.fuseflow.history.error.HistoryException.Code;
 import io.fuseflow.history.model.PollActivityTaskRequest;
 import io.fuseflow.history.model.PollWorkflowTaskRequest;
+import io.fuseflow.history.model.QueryWorkflowResult;
+import io.fuseflow.history.model.SignalWorkflowRequest;
+import io.fuseflow.history.model.UpdateWorkflowRequest;
+import io.fuseflow.history.model.UpdateWorkflowResult;
 import io.fuseflow.history.model.PolledActivityTask;
 import io.fuseflow.history.model.PolledWorkflowTask;
 import io.fuseflow.history.model.StartWorkflowRequest;
@@ -161,6 +165,40 @@ public class WorkflowGrpcService
                                 .setStarted(activity.started())
                                 .build());
             }
+            response.setCancelRequested(description.cancelRequested());
+            for (WorkflowDescription.PendingChild child : description.pendingChildren()) {
+                io.fuseflow.api.v1.PendingChild.Builder builder =
+                        io.fuseflow.api.v1.PendingChild.newBuilder()
+                                .setChildWorkflowId(child.childWorkflowId())
+                                .setWorkflowType(
+                                        child.workflowType() == null ? "" : child.workflowType())
+                                .setTaskQueue(child.taskQueue() == null ? "" : child.taskQueue())
+                                .setParentClosePolicy(
+                                        child.parentClosePolicy() == null
+                                                ? ""
+                                                : child.parentClosePolicy())
+                                .setStarted(child.started());
+                if (child.runId() != null) {
+                    builder.setRunId(child.runId().toString());
+                }
+                response.addPendingChildren(builder.build());
+            }
+            for (WorkflowDescription.PendingTimer timer : description.pendingTimers()) {
+                io.fuseflow.api.v1.PendingTimer.Builder builder =
+                        io.fuseflow.api.v1.PendingTimer.newBuilder().setTimerId(timer.timerId());
+                if (timer.fireAt() != null) {
+                    builder.setFireAt(GrpcSupport.timestamp(timer.fireAt()));
+                }
+                response.addPendingTimers(builder.build());
+            }
+            for (WorkflowDescription.PendingUpdate update : description.pendingUpdates()) {
+                response.addPendingUpdates(
+                        io.fuseflow.api.v1.PendingUpdateInfo.newBuilder()
+                                .setUpdateId(update.updateId())
+                                .setName(update.name() == null ? "" : update.name())
+                                .setStatus(update.status() == null ? "" : update.status())
+                                .build());
+            }
             responseObserver.onNext(response.build());
             responseObserver.onCompleted();
         } catch (RuntimeException e) {
@@ -274,28 +312,56 @@ public class WorkflowGrpcService
             }
             io.fuseflow.api.v1.PollWorkflowTaskQueueResponse.Builder response =
                     io.fuseflow.api.v1.PollWorkflowTaskQueueResponse.newBuilder()
-                            .setTaskToken(task.taskToken())
+                            .setTaskToken(task.taskToken() == null ? "" : task.taskToken())
                             .setWorkflowExecution(
                                     io.fuseflow.api.v1.WorkflowExecution.newBuilder()
                                             .setWorkflowId(task.workflowId())
                                             .setRunId(task.runId().toString())
                                             .build())
                             .setWorkflowType(task.workflowType() == null ? "" : task.workflowType())
-                            .setWorkflowTask(
-                                    io.fuseflow.api.v1.WorkflowTaskInfo.newBuilder()
-                                            .setScheduledEventId(task.scheduledEventId())
-                                            .setStartedEventId(task.startedEventId())
-                                            .setAttempt(task.attempt())
-                                            .setScheduledTime(
-                                                    GrpcSupport.timestamp(task.scheduledTime()))
-                                            .setStartedTime(
-                                                    GrpcSupport.timestamp(task.startedTime()))
-                                            .setTaskQueue(nullToEmpty(task.taskQueue()))
-                                            .setSticky(task.sticky())
-                                            .build())
-                            .setPreviousStartedEventId(task.previousStartedEventId())
-                            .setHistoryLength(task.historyLength())
-                            .setTaskQueue(nullToEmpty(task.taskQueue()));
+                            .setTaskQueue(nullToEmpty(task.taskQueue()))
+                            .setCancelRequested(task.cancelRequested());
+            if (task.query() != null) {
+                io.fuseflow.api.v1.QueryTask.Builder query =
+                        io.fuseflow.api.v1.QueryTask.newBuilder()
+                                .setQueryId(task.query().queryId())
+                                .setQueryType(task.query().queryType())
+                                .setStrong(task.query().strong());
+                if (task.query().queryArgs() != null) {
+                    query.setQueryArgs(GrpcSupport.jsonBytes(task.query().queryArgs()));
+                }
+                response.setQuery(query.build());
+            } else {
+                io.fuseflow.api.v1.WorkflowTaskInfo.Builder taskInfo =
+                        io.fuseflow.api.v1.WorkflowTaskInfo.newBuilder()
+                                .setScheduledEventId(task.scheduledEventId())
+                                .setStartedEventId(task.startedEventId())
+                                .setAttempt(task.attempt())
+                                .setTaskQueue(nullToEmpty(task.taskQueue()))
+                                .setSticky(task.sticky());
+                if (task.scheduledTime() != null) {
+                    taskInfo.setScheduledTime(GrpcSupport.timestamp(task.scheduledTime()));
+                }
+                if (task.startedTime() != null) {
+                    taskInfo.setStartedTime(GrpcSupport.timestamp(task.startedTime()));
+                }
+                response.setWorkflowTask(taskInfo.build())
+                        .setPreviousStartedEventId(task.previousStartedEventId())
+                        .setHistoryLength(task.historyLength());
+            }
+            for (PolledWorkflowTask.PendingUpdate update : task.pendingUpdates()) {
+                io.fuseflow.api.v1.PendingUpdate.Builder pendingUpdate =
+                        io.fuseflow.api.v1.PendingUpdate.newBuilder()
+                                .setUpdateId(update.updateId())
+                                .setName(update.name() == null ? "" : update.name());
+                if (update.input() != null) {
+                    pendingUpdate.setInput(GrpcSupport.jsonBytes(update.input()));
+                }
+                if (update.requestId() != null) {
+                    pendingUpdate.setRequestId(update.requestId());
+                }
+                response.addPendingUpdates(pendingUpdate.build());
+            }
             if (task.stickyQueueName() != null) {
                 response.setStickyQueueName(task.stickyQueueName());
             }
@@ -653,5 +719,198 @@ public class WorkflowGrpcService
 
     private static String nullToEmpty(String value) {
         return value == null ? "" : value;
+    }
+
+    @Override
+    public void signalWorkflowExecution(
+            io.fuseflow.api.v1.SignalWorkflowExecutionRequest request,
+            StreamObserver<io.fuseflow.api.v1.SignalWorkflowExecutionResponse> responseObserver) {
+        try {
+            Namespace namespace = namespaceLookup.require(request.getNamespace());
+            engine.signalWorkflow(
+                    new SignalWorkflowRequest(
+                            namespace.namespaceId(),
+                            request.getWorkflowId(),
+                            GrpcSupport.uuidOrNull(request.getRunId()),
+                            request.getSignalName(),
+                            GrpcSupport.parseJsonBytes(request.getInput()),
+                            GrpcSupport.blankToNull(request.getRequestId()),
+                            GrpcSupport.blankToNull(request.getIdentity())));
+            responseObserver.onNext(
+                    io.fuseflow.api.v1.SignalWorkflowExecutionResponse.newBuilder().build());
+            responseObserver.onCompleted();
+        } catch (RuntimeException e) {
+            responseObserver.onError(GrpcErrors.toStatus(e));
+        }
+    }
+
+    @Override
+    public void signalWithStartWorkflowExecution(
+            io.fuseflow.api.v1.SignalWithStartWorkflowExecutionRequest request,
+            StreamObserver<io.fuseflow.api.v1.SignalWithStartWorkflowExecutionResponse>
+                    responseObserver) {
+        try {
+            Namespace namespace = namespaceLookup.require(request.getNamespace());
+            long taskTimeout = request.getWorkflowTaskTimeoutMs();
+            if (taskTimeout < 0) {
+                throw new HistoryException(
+                        Code.INVALID_ARGUMENT, "Timeouts must not be negative");
+            }
+            if (taskTimeout == 0) {
+                taskTimeout = 10_000;
+            }
+            StartWorkflowRequest startRequest =
+                    StartWorkflowRequest.builder()
+                            .namespaceId(namespace.namespaceId())
+                            .workflowId(request.getWorkflowId())
+                            .workflowType(request.getWorkflowType())
+                            .taskQueue(request.getTaskQueue())
+                            .input(GrpcSupport.parseJsonBytes(request.getInput()))
+                            .workflowExecutionTimeoutMs(request.getWorkflowExecutionTimeoutMs())
+                            .workflowRunTimeoutMs(request.getWorkflowRunTimeoutMs())
+                            .workflowTaskTimeoutMs(taskTimeout)
+                            .requestId(GrpcSupport.blankToNull(request.getRequestId()))
+                            .memo(GrpcSupport.parseJsonMap(request.getMemo()))
+                            .searchAttributes(
+                                    GrpcSupport.parseJsonMap(request.getSearchAttributes()))
+                            .reusePolicy(
+                                    RequestParsing.parseReusePolicy(
+                                            request.getWorkflowIdReusePolicy()))
+                            .conflictPolicy(
+                                    RequestParsing.parseConflictPolicy(
+                                            request.getWorkflowIdConflictPolicy()))
+                            .identity(GrpcSupport.blankToNull(request.getIdentity()))
+                            .buildId(GrpcSupport.blankToNull(request.getBuildId()))
+                            .build();
+            StartWorkflowResult result =
+                    engine.signalWithStart(
+                            startRequest,
+                            request.getSignalName(),
+                            GrpcSupport.parseJsonBytes(request.getSignalInput()));
+            responseObserver.onNext(
+                    io.fuseflow.api.v1.SignalWithStartWorkflowExecutionResponse.newBuilder()
+                            .setNamespace(namespace.name())
+                            .setWorkflowId(result.workflowId())
+                            .setRunId(result.runId().toString())
+                            .setStarted(result.started())
+                            .build());
+            responseObserver.onCompleted();
+        } catch (RuntimeException e) {
+            responseObserver.onError(GrpcErrors.toStatus(e));
+        }
+    }
+
+    @Override
+    public void requestCancelWorkflowExecution(
+            io.fuseflow.api.v1.RequestCancelWorkflowExecutionRequest request,
+            StreamObserver<io.fuseflow.api.v1.RequestCancelWorkflowExecutionResponse>
+                    responseObserver) {
+        try {
+            Namespace namespace = namespaceLookup.require(request.getNamespace());
+            engine.requestCancelWorkflow(
+                    namespace.namespaceId(),
+                    request.getWorkflowId(),
+                    GrpcSupport.uuidOrNull(request.getRunId()),
+                    GrpcSupport.blankToNull(request.getCause()),
+                    GrpcSupport.blankToNull(request.getIdentity()));
+            responseObserver.onNext(
+                    io.fuseflow.api.v1.RequestCancelWorkflowExecutionResponse.newBuilder().build());
+            responseObserver.onCompleted();
+        } catch (RuntimeException e) {
+            responseObserver.onError(GrpcErrors.toStatus(e));
+        }
+    }
+
+    @Override
+    public void queryWorkflow(
+            io.fuseflow.api.v1.QueryWorkflowRequest request,
+            StreamObserver<io.fuseflow.api.v1.QueryWorkflowResponse> responseObserver) {
+        try {
+            Namespace namespace = namespaceLookup.require(request.getNamespace());
+            io.fuseflow.api.v1.WorkflowExecution execution = request.getExecution();
+            Duration timeout =
+                    request.getTimeoutMs() > 0
+                            ? Duration.ofMillis(request.getTimeoutMs())
+                            : Duration.ofSeconds(10);
+            QueryWorkflowResult result =
+                    engine.queryWorkflow(
+                            namespace.namespaceId(),
+                            execution.getWorkflowId(),
+                            GrpcSupport.uuidOrNull(execution.getRunId()),
+                            request.getQueryType(),
+                            GrpcSupport.parseJsonBytes(request.getQueryArgs()),
+                            GrpcSupport.blankToNull(request.getConsistency()),
+                            GrpcSupport.blankToNull(request.getQueryRejectCondition()),
+                            timeout);
+            io.fuseflow.api.v1.QueryWorkflowResponse.Builder response =
+                    io.fuseflow.api.v1.QueryWorkflowResponse.newBuilder();
+            if (result.result() != null) {
+                response.setResult(GrpcSupport.jsonBytes(result.result()));
+            }
+            if (result.failure() != null) {
+                response.setFailure(GrpcSupport.jsonBytes(result.failure()));
+            }
+            responseObserver.onNext(response.build());
+            responseObserver.onCompleted();
+        } catch (RuntimeException e) {
+            responseObserver.onError(GrpcErrors.toStatus(e));
+        }
+    }
+
+    @Override
+    public void updateWorkflowExecution(
+            io.fuseflow.api.v1.UpdateWorkflowExecutionRequest request,
+            StreamObserver<io.fuseflow.api.v1.UpdateWorkflowExecutionResponse> responseObserver) {
+        try {
+            Namespace namespace = namespaceLookup.require(request.getNamespace());
+            io.fuseflow.api.v1.WorkflowExecution execution = request.getExecution();
+            Duration timeout =
+                    request.getTimeoutMs() > 0
+                            ? Duration.ofMillis(request.getTimeoutMs())
+                            : Duration.ofSeconds(10);
+            UpdateWorkflowResult result =
+                    engine.updateWorkflow(
+                            new UpdateWorkflowRequest(
+                                    namespace.namespaceId(),
+                                    execution.getWorkflowId(),
+                                    GrpcSupport.uuidOrNull(execution.getRunId()),
+                                    request.getUpdateId(),
+                                    request.getUpdateType(),
+                                    GrpcSupport.parseJsonBytes(request.getInput()),
+                                    GrpcSupport.blankToNull(request.getWaitForStage()),
+                                    timeout));
+            io.fuseflow.api.v1.UpdateWorkflowExecutionResponse.Builder response =
+                    io.fuseflow.api.v1.UpdateWorkflowExecutionResponse.newBuilder()
+                            .setUpdateId(result.updateId() == null ? "" : result.updateId())
+                            .setStage(result.stage() == null ? "" : result.stage());
+            if (result.result() != null) {
+                response.setResult(GrpcSupport.jsonBytes(result.result()));
+            }
+            if (result.failure() != null) {
+                response.setFailure(GrpcSupport.jsonBytes(result.failure()));
+            }
+            responseObserver.onNext(response.build());
+            responseObserver.onCompleted();
+        } catch (RuntimeException e) {
+            responseObserver.onError(GrpcErrors.toStatus(e));
+        }
+    }
+
+    @Override
+    public void respondQueryTaskCompleted(
+            io.fuseflow.api.v1.RespondQueryTaskCompletedRequest request,
+            StreamObserver<io.fuseflow.api.v1.RespondQueryTaskCompletedResponse>
+                    responseObserver) {
+        try {
+            engine.respondQueryTaskCompleted(
+                    request.getQueryId(),
+                    GrpcSupport.parseJsonBytes(request.getResult()),
+                    GrpcSupport.parseJsonBytes(request.getFailure()));
+            responseObserver.onNext(
+                    io.fuseflow.api.v1.RespondQueryTaskCompletedResponse.newBuilder().build());
+            responseObserver.onCompleted();
+        } catch (RuntimeException e) {
+            responseObserver.onError(GrpcErrors.toStatus(e));
+        }
     }
 }

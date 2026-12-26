@@ -6,6 +6,7 @@ import io.fuseflow.history.json.Json;
 import io.fuseflow.history.matching.ActivityTaskRequest;
 import io.fuseflow.history.matching.MatchingFields;
 import io.fuseflow.history.matching.MatchingStub;
+import io.fuseflow.history.matching.QueryTaskRequest;
 import io.fuseflow.history.matching.WorkflowTaskRequest;
 import io.fuseflow.history.model.PollActivityTaskRequest;
 import io.fuseflow.history.model.PollWorkflowTaskRequest;
@@ -304,6 +305,43 @@ public final class MatchingEngine implements MatchingStub {
         metrics.increment("activity_tasks_enqueued");
     }
 
+    @Override
+    public void enqueueQueryTask(QueryTaskRequest request) {
+        if (request == null) {
+            throw new HistoryException(Code.INVALID_ARGUMENT, "Query task request is required");
+        }
+        requireText(request.queueName(), "taskQueue");
+        TaskQueueMetadata metadata =
+                metadataStore.getOrCreateTaskQueue(
+                        request.namespaceId(), request.queueName(), clock.instant());
+        monitor.track(request.namespaceId(), request.queueName());
+        String partitionKey =
+                normalPartitionKey(
+                        partitionIndex(request.workflowId(), metadata.partitionCount()));
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put(MatchingFields.NAMESPACE_ID, request.namespaceId().toString());
+        payload.put(MatchingFields.WORKFLOW_ID, request.workflowId());
+        payload.put(MatchingFields.RUN_ID, request.runId().toString());
+        payload.put(MatchingFields.TASK_QUEUE, request.queueName());
+        payload.put(MatchingFields.QUERY_ID, request.queryId());
+        payload.put(MatchingFields.QUERY_TYPE, request.queryType());
+        payload.put(MatchingFields.QUERY_ARGS, request.queryArgs());
+        payload.put(MatchingFields.STRONG, request.strong());
+        MatchingTask task =
+                MatchingTask.builder()
+                        .namespaceId(request.namespaceId())
+                        .queueName(request.queueName())
+                        .partitionKey(partitionKey)
+                        .taskId(UUID.randomUUID())
+                        .kind(MatchingTaskKind.QUERY)
+                        .routingKey(request.workflowId())
+                        .payloadJson(Json.write(payload))
+                        .createdAt(clock.instant())
+                        .build();
+        enqueue(task);
+        metrics.increment("query_tasks_enqueued");
+    }
+
     private void enqueue(MatchingTask task) {
         for (int attempt = 0; attempt < 2; attempt++) {
             long rangeId;
@@ -361,8 +399,16 @@ public final class MatchingEngine implements MatchingStub {
                                 request.partition(),
                                 request.identity(),
                                 metadata.partitionCount());
+        Set<MatchingTaskKind> kinds;
+        if (sticky) {
+            kinds = Set.of(MatchingTaskKind.WORKFLOW);
+        } else if (request.queryOnly()) {
+            kinds = Set.of(MatchingTaskKind.QUERY);
+        } else {
+            kinds = Set.of(MatchingTaskKind.WORKFLOW, MatchingTaskKind.QUERY);
+        }
         return poll(
-                MatchingTaskKind.WORKFLOW,
+                kinds,
                 request.namespaceId(),
                 request.taskQueue(),
                 partitions,
@@ -387,7 +433,7 @@ public final class MatchingEngine implements MatchingStub {
                 candidatePartitions(
                         request.partition(), request.identity(), metadata.partitionCount());
         return poll(
-                MatchingTaskKind.ACTIVITY,
+                Set.of(MatchingTaskKind.ACTIVITY),
                 request.namespaceId(),
                 request.taskQueue(),
                 partitions,
@@ -398,7 +444,7 @@ public final class MatchingEngine implements MatchingStub {
     }
 
     private Optional<MatchingTask> poll(
-            MatchingTaskKind kind,
+            Set<MatchingTaskKind> kinds,
             UUID namespaceId,
             String queueName,
             List<String> partitions,
@@ -412,7 +458,9 @@ public final class MatchingEngine implements MatchingStub {
         }
         long deadline = System.nanoTime() + effectiveTimeout.toNanos();
         Duration deliveryLease =
-                kind == MatchingTaskKind.ACTIVITY ? activityDeliveryLease : workflowDeliveryLease;
+                kinds.size() == 1 && kinds.contains(MatchingTaskKind.ACTIVITY)
+                        ? activityDeliveryLease
+                        : workflowDeliveryLease;
         while (true) {
             Instant now = clock.instant();
             for (String partitionKey : partitions) {
@@ -430,12 +478,12 @@ public final class MatchingEngine implements MatchingStub {
                     taskStore.expireDispatched(
                             namespaceId, queueName, partitionKey, rangeId, now);
                     List<MatchingTask> tasks =
-                            taskStore.poll(
+                            taskStore.pollAny(
                                     namespaceId,
                                     queueName,
                                     partitionKey,
                                     rangeId,
-                                    kind,
+                                    kinds,
                                     1,
                                     deliveryLease);
                     if (!tasks.isEmpty()) {
@@ -450,9 +498,11 @@ public final class MatchingEngine implements MatchingStub {
                                 clock.instant());
                         trackSticky(task);
                         metrics.increment(
-                                kind == MatchingTaskKind.ACTIVITY
+                                task.kind() == MatchingTaskKind.ACTIVITY
                                         ? "activity_tasks_dispatched"
-                                        : "workflow_tasks_dispatched");
+                                        : task.kind() == MatchingTaskKind.QUERY
+                                                ? "query_tasks_dispatched"
+                                                : "workflow_tasks_dispatched");
                         return Optional.of(task);
                     }
                 } catch (StoreException.Fenced e) {

@@ -2,6 +2,8 @@ package io.fuseflow.history.engine;
 
 import io.fuseflow.history.error.HistoryException;
 import io.fuseflow.history.json.Json;
+import io.fuseflow.history.visibility.SearchAttributes;
+import io.fuseflow.persistence.spi.model.AttributeValue;
 import io.fuseflow.history.matching.ActivityTaskRequest;
 import io.fuseflow.history.matching.WorkflowTaskRequest;
 import io.fuseflow.persistence.spi.StoreException;
@@ -11,6 +13,8 @@ import io.fuseflow.persistence.spi.model.ShardTask;
 import io.fuseflow.persistence.spi.model.ShardTask.ShardTaskKind;
 import io.fuseflow.persistence.spi.model.VisibilityRecord;
 import io.fuseflow.persistence.spi.model.WorkflowStatus;
+
+import java.util.LinkedHashMap;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -203,7 +207,49 @@ final class ShardTaskProcessor {
                                             HistoryFields.SCHEDULE_TO_START_TIMEOUT_MS,
                                             0),
                                     Json.string(payload, HistoryFields.IDEMPOTENCY_KEY)));
+            case EventTypes.SHARD_TASK_START_CHILD -> childWorkflows().handleStartChildTask(task);
+            case EventTypes.SHARD_TASK_NOTIFY_PARENT -> childWorkflows().handleNotifyParentTask(task);
+            case EventTypes.SHARD_TASK_PARENT_CLOSE -> childWorkflows().handleParentCloseTask(task);
+            case EventTypes.SHARD_TASK_SIGNAL_EXTERNAL -> handleExternalSignal(task, payload);
+            case EventTypes.SHARD_TASK_CANCEL_EXTERNAL -> handleExternalCancel(task, payload);
             default -> throw new IllegalStateException("Unknown transfer task type: " + task.type());
+        }
+    }
+
+    private void handleExternalSignal(ShardTask task, Map<String, Object> payload) {
+        try {
+            new SignalWorkflowHandler(support)
+                    .signal(
+                            new io.fuseflow.history.model.SignalWorkflowRequest(
+                                    task.namespaceId(),
+                                    Json.requiredString(payload, HistoryFields.WORKFLOW_ID),
+                                    null,
+                                    Json.requiredString(payload, HistoryFields.SIGNAL_NAME),
+                                    payload.get(HistoryFields.INPUT),
+                                    Json.string(payload, HistoryFields.REQUEST_ID),
+                                    Json.string(payload, HistoryFields.IDENTITY)));
+        } catch (HistoryException e) {
+            if (e.code() != io.fuseflow.history.error.HistoryException.Code.NOT_FOUND
+                    && e.code()
+                            != io.fuseflow.history.error.HistoryException.Code.FAILED_PRECONDITION) {
+                throw e;
+            }
+        }
+    }
+
+    private void handleExternalCancel(ShardTask task, Map<String, Object> payload) {
+        try {
+            new SignalWorkflowHandler(support)
+                    .requestCancel(
+                            task.namespaceId(),
+                            Json.requiredString(payload, HistoryFields.WORKFLOW_ID),
+                            null,
+                            Json.string(payload, HistoryFields.CAUSE),
+                            Json.string(payload, HistoryFields.IDENTITY));
+        } catch (HistoryException e) {
+            if (e.code() != io.fuseflow.history.error.HistoryException.Code.NOT_FOUND) {
+                throw e;
+            }
         }
     }
 
@@ -217,6 +263,8 @@ final class ShardTaskProcessor {
                     activityTasks().handleTimeoutTimer(task);
             case EventTypes.SHARD_TASK_ACTIVITY_RETRY ->
                     activityTasks().handleRetryTimer(task);
+            case EventTypes.SHARD_TASK_TIMER_FIRE -> timerHandler().handleTimerFire(task);
+            case EventTypes.SHARD_TASK_RUN_TIMEOUT -> timerHandler().handleRunTimeout(task);
             default -> throw new IllegalStateException("Unknown timer task type: " + task.type());
         }
     }
@@ -258,6 +306,14 @@ final class ShardTaskProcessor {
         return new ActivityTaskHandler(support);
     }
 
+    private TimerHandler timerHandler() {
+        return new TimerHandler(support);
+    }
+
+    private ChildWorkflowHandler childWorkflows() {
+        return new ChildWorkflowHandler(support);
+    }
+
     private void upsertVisibility(ShardTask task) {
         ExecutionLoad load =
                 support.executionStore()
@@ -288,6 +344,21 @@ final class ShardTaskProcessor {
             support.visibilityStore().recordStarted(builder.build());
         } else {
             support.visibilityStore().recordClosed(builder.build());
+        }
+        if (execution.searchAttributesJson() != null
+                && !execution.searchAttributesJson().isBlank()) {
+            Map<String, Object> raw = Json.readMap(execution.searchAttributesJson());
+            Map<String, AttributeValue> typed =
+                    SearchAttributes.validateAndConvert(
+                            raw, support.metadataStore().listSearchAttributes());
+            if (!typed.isEmpty()) {
+                support.visibilityStore()
+                        .upsertSearchAttributes(
+                                execution.namespaceId(),
+                                execution.workflowId(),
+                                execution.runId(),
+                                typed);
+            }
         }
     }
 }

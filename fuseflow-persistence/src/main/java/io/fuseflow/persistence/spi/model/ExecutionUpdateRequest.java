@@ -20,7 +20,9 @@ public record ExecutionUpdateRequest(
         List<ShardTask> tasks,
         ExecutionSnapshot snapshot,
         WorkflowStatus closeStatus,
-        Instant closeTime) {
+        Instant closeTime,
+        String searchAttributesJson,
+        ContinuedRun continuedRun) {
 
     public static Builder builder() {
         return new Builder();
@@ -39,6 +41,8 @@ public record ExecutionUpdateRequest(
         private ExecutionSnapshot snapshot;
         private WorkflowStatus closeStatus;
         private Instant closeTime;
+        private String searchAttributesJson;
+        private ContinuedRun continuedRun;
 
         public Builder shardId(int value) {
             this.shardId = value;
@@ -100,6 +104,16 @@ public record ExecutionUpdateRequest(
             return this;
         }
 
+        public Builder searchAttributesJson(String value) {
+            this.searchAttributesJson = value;
+            return this;
+        }
+
+        public Builder continuedRun(ContinuedRun value) {
+            this.continuedRun = value;
+            return this;
+        }
+
         public ExecutionUpdateRequest build() {
             return new ExecutionUpdateRequest(
                     shardId,
@@ -113,7 +127,9 @@ public record ExecutionUpdateRequest(
                     List.copyOf(tasks),
                     snapshot,
                     closeStatus,
-                    closeTime);
+                    closeTime,
+                    searchAttributesJson,
+                    continuedRun);
         }
     }
 }

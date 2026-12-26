@@ -18,6 +18,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 
 import static io.fuseflow.persistence.postgres.PostgresSupport.instant;
@@ -238,17 +239,18 @@ public final class PostgresTaskStore implements TaskStore {
     }
 
     @Override
-    public List<MatchingTask> poll(
+    public List<MatchingTask> pollAny(
             UUID namespaceId,
             String queueName,
             String partitionKey,
             long rangeId,
-            MatchingTaskKind kind,
+            Set<MatchingTaskKind> kinds,
             int maxCount,
             Duration deliveryLease) {
         if (maxCount < 1) {
             return List.of();
         }
+        Set<MatchingTaskKind> effectiveKinds = kinds == null ? Set.of() : kinds;
         return tx.execute(
                 status -> {
                     fence(namespaceId, queueName, partitionKey, rangeId);
@@ -258,7 +260,7 @@ public final class PostgresTaskStore implements TaskStore {
                                     + ".matching_tasks WHERE namespace_id = :namespaceId"
                                     + " AND queue_name = :queueName AND partition_key = :partitionKey"
                                     + " AND state = 'READY'"
-                                    + (kind == null ? "" : " AND task_kind = :taskKind")
+                                    + (effectiveKinds.isEmpty() ? "" : " AND task_kind IN (:taskKinds)")
                                     + " ORDER BY created_at, task_id LIMIT :maxCount"
                                     + " FOR UPDATE SKIP LOCKED";
                     JdbcClient.StatementSpec select =
@@ -267,8 +269,13 @@ public final class PostgresTaskStore implements TaskStore {
                                     .param("queueName", queueName)
                                     .param("partitionKey", partitionKey)
                                     .param("maxCount", maxCount);
-                    if (kind != null) {
-                        select = select.param("taskKind", kind.name());
+                    if (!effectiveKinds.isEmpty()) {
+                        select =
+                                select.param(
+                                        "taskKinds",
+                                        effectiveKinds.stream()
+                                                .map(Enum::name)
+                                                .toList());
                     }
                     List<MatchingTask> selected =
                             select.query((rs, rowNum) -> mapTask(rs)).list();

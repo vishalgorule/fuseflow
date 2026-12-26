@@ -26,6 +26,10 @@ public final class MatchingFields {
     public static final String WORKFLOW_TASK_TIMEOUT_MS = "workflowTaskTimeoutMs";
     public static final String IDEMPOTENCY_KEY = "idempotencyKey";
     public static final String DELIVERY_LEASE_MS = "deliveryLeaseMs";
+    public static final String QUERY_ID = "queryId";
+    public static final String QUERY_TYPE = "queryType";
+    public static final String QUERY_ARGS = "queryArgs";
+    public static final String STRONG = "strong";
 
     private MatchingFields() {
     }

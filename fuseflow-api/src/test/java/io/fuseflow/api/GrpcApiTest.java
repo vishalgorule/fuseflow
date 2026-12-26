@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.google.protobuf.ByteString;
+import io.fuseflow.api.v1.AddSearchAttributesRequest;
 import io.fuseflow.api.v1.DeprecateNamespaceRequest;
 import io.fuseflow.api.v1.DescribeNamespaceRequest;
 import io.fuseflow.api.v1.DescribeWorkflowExecutionRequest;
@@ -14,6 +15,7 @@ import io.fuseflow.api.v1.GetWorkflowExecutionHistoryRequest;
 import io.fuseflow.api.v1.ListNamespacesRequest;
 import io.fuseflow.api.v1.OperatorServiceGrpc;
 import io.fuseflow.api.v1.RegisterNamespaceRequest;
+import io.fuseflow.api.v1.SearchAttributeDefinition;
 import io.fuseflow.api.v1.StartWorkflowExecutionRequest;
 import io.fuseflow.api.v1.TerminateWorkflowExecutionRequest;
 import io.fuseflow.api.v1.UpdateNamespaceRequest;
@@ -159,6 +161,13 @@ class GrpcApiTest {
                 OperatorServiceGrpc.newBlockingStub(channel);
         operator.registerNamespace(
                 RegisterNamespaceRequest.newBuilder().setName(name).build());
+        operator.addSearchAttributes(
+                AddSearchAttributesRequest.newBuilder()
+                        .addAttributes(
+                                SearchAttributeDefinition.newBuilder()
+                                        .setName("team")
+                                        .setType("keyword"))
+                        .build());
         WorkflowServiceGrpc.WorkflowServiceBlockingStub workflow =
                 WorkflowServiceGrpc.newBlockingStub(channel);
 

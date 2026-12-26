@@ -49,7 +49,11 @@ final class WorkflowTaskScheduler {
             Instant now,
             int attempt,
             Instant eligibleAt) {
-        long nextEventId = HistorySupport.lastEventId(events) + 1;
+        long lastEventId =
+                events.isEmpty()
+                        ? Math.max(0, execution.nextEventId() - 1)
+                        : HistorySupport.lastEventId(events);
+        long nextEventId = lastEventId + 1;
         boolean sticky = state.hasStickyHint();
         String stickyQueueName = sticky ? state.stickyQueueName() : null;
         long stickyTimeoutMs =

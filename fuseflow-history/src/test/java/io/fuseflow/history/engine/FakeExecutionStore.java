@@ -6,6 +6,7 @@ import io.fuseflow.persistence.spi.model.CreateExecutionRequest;
 import io.fuseflow.persistence.spi.model.CreateExecutionRequest.ConflictPolicy;
 import io.fuseflow.persistence.spi.model.CreateExecutionResult;
 import io.fuseflow.persistence.spi.model.CreateExecutionResult.CreateOutcome;
+import io.fuseflow.persistence.spi.model.ContinuedRun;
 import io.fuseflow.persistence.spi.model.CurrentExecution;
 import io.fuseflow.persistence.spi.model.ExecutionLoad;
 import io.fuseflow.persistence.spi.model.ExecutionRecord;
@@ -284,7 +285,10 @@ final class FakeExecutionStore implements ExecutionStore {
                         .nextEventId(nextEventId)
                         .dbRecordVersion(existing.dbRecordVersion() + 1)
                         .memoJson(existing.memoJson())
-                        .searchAttributesJson(existing.searchAttributesJson())
+                        .searchAttributesJson(
+                                request.searchAttributesJson() == null
+                                        ? existing.searchAttributesJson()
+                                        : request.searchAttributesJson())
                         .buildId(existing.buildId())
                         .parentWorkflowId(existing.parentWorkflowId())
                         .rootWorkflowId(existing.rootWorkflowId())
@@ -309,6 +313,9 @@ final class FakeExecutionStore implements ExecutionStore {
                                 status,
                                 previous.dbRecordVersion() + 1,
                                 Instant.now()));
+        if (request.continuedRun() != null) {
+            insertContinuedRun(request.continuedRun());
+        }
         return new ExecutionUpdateResult(nextEventId, existing.dbRecordVersion() + 1);
     }
 
@@ -402,6 +409,45 @@ final class FakeExecutionStore implements ExecutionStore {
             result.addAll(tasks.values());
         }
         return result;
+    }
+
+    private void insertContinuedRun(ContinuedRun run) {
+        long nextEventId = validateContiguous(1, run.events());
+        ExecutionRecord execution =
+                ExecutionRecord.builder()
+                        .shardId(run.shardId())
+                        .namespaceId(run.namespaceId())
+                        .workflowId(run.workflowId())
+                        .runId(run.runId())
+                        .workflowType(run.workflowType())
+                        .taskQueue(run.taskQueue())
+                        .status(WorkflowStatus.RUNNING)
+                        .startTime(run.startTime())
+                        .nextEventId(nextEventId)
+                        .dbRecordVersion(0)
+                        .memoJson(run.memoJson())
+                        .searchAttributesJson(run.searchAttributesJson())
+                        .buildId(run.buildId())
+                        .parentWorkflowId(run.parentWorkflowId())
+                        .rootWorkflowId(run.rootWorkflowId())
+                        .retentionDays(run.retentionDays())
+                        .build();
+        ExecutionKey key =
+                new ExecutionKey(
+                        run.shardId(), run.namespaceId(), run.workflowId(), run.runId());
+        executions.put(key, execution);
+        eventLog.put(key, new ArrayList<>(run.events()));
+        currentExecutions.put(
+                new WorkflowKey(run.shardId(), run.namespaceId(), run.workflowId()),
+                new CurrentExecution(
+                        run.shardId(),
+                        run.namespaceId(),
+                        run.workflowId(),
+                        run.runId(),
+                        WorkflowStatus.RUNNING,
+                        0,
+                        run.startTime()));
+        insertTasks(run.shardId(), run.tasks());
     }
 
     private void closeExisting(

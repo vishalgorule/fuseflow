@@ -4,11 +4,14 @@ import io.fuseflow.history.error.HistoryException;
 import io.fuseflow.history.error.HistoryException.Code;
 import io.fuseflow.history.json.Json;
 import io.fuseflow.history.matching.MatchingFields;
+import io.fuseflow.history.visibility.SearchAttributes;
 import io.fuseflow.history.model.PollWorkflowTaskRequest;
 import io.fuseflow.history.model.PolledWorkflowTask;
 import io.fuseflow.history.model.StickyAttributes;
 import io.fuseflow.history.model.WorkflowCommand;
+import io.fuseflow.history.model.StartWorkflowRequest;
 import io.fuseflow.history.model.WorkflowHistory;
+import io.fuseflow.persistence.spi.model.ContinuedRun;
 import io.fuseflow.persistence.spi.model.ExecutionRecord;
 import io.fuseflow.persistence.spi.model.ExecutionSnapshot;
 import io.fuseflow.persistence.spi.model.ExecutionUpdateRequest;
@@ -38,9 +41,22 @@ final class WorkflowTaskHandler {
     static final int MAX_HISTORY_PAGE_EVENTS = 1_000;
 
     private final HistorySupport support;
+    private final UpdateCoordinator updates;
+    private final WorkflowQueryHandler workflowQueries;
 
     WorkflowTaskHandler(HistorySupport support) {
+        this(support, new UpdateCoordinator(), null);
+    }
+
+    WorkflowTaskHandler(HistorySupport support, UpdateCoordinator updates) {
+        this(support, updates, null);
+    }
+
+    WorkflowTaskHandler(
+            HistorySupport support, UpdateCoordinator updates, WorkflowQueryHandler workflowQueries) {
         this.support = support;
+        this.updates = updates;
+        this.workflowQueries = workflowQueries;
     }
 
     Optional<PolledWorkflowTask> poll(
@@ -71,6 +87,18 @@ final class WorkflowTaskHandler {
                 return Optional.empty();
             }
             MatchingTask task = polled.get();
+            if (task.kind() == MatchingTaskKind.QUERY) {
+                Optional<PolledWorkflowTask> queryTask = handleQueryPoll(task);
+                if (queryTask.isPresent()) {
+                    String queryId = queryTask.get().query().queryId();
+                    if (workflowQueries == null
+                            || workflowQueries.attachMatchingTask(queryId, task)) {
+                        return queryTask;
+                    }
+                }
+                support.matching().ack(task);
+                continue;
+            }
             Map<String, Object> payload = Json.readMap(task.payloadJson());
             UUID runId = UUID.fromString(Json.requiredString(payload, MatchingFields.RUN_ID));
             String workflowId = Json.requiredString(payload, MatchingFields.WORKFLOW_ID);
@@ -197,6 +225,15 @@ final class WorkflowTaskHandler {
                             task.queueName(),
                             task.partitionKey());
             Instant startedTime = open.startedTime() == null ? now : open.startedTime();
+            List<PolledWorkflowTask.PendingUpdate> pendingUpdates = new ArrayList<>();
+            for (WorkflowState.UpdateRecord update : state.pendingUpdateRequests()) {
+                pendingUpdates.add(
+                        new PolledWorkflowTask.PendingUpdate(
+                                update.updateId(),
+                                update.name(),
+                                update.input(),
+                                update.requestId()));
+            }
             return Optional.of(
                     new PolledWorkflowTask(
                             token.encode(),
@@ -215,8 +252,76 @@ final class WorkflowTaskHandler {
                             sticky,
                             stickyQueueName,
                             totalEvents,
-                            nextPageToken));
+                            nextPageToken,
+                            pendingUpdates,
+                            state.cancelRequested(),
+                            null));
         }
+    }
+
+    private Optional<PolledWorkflowTask> handleQueryPoll(MatchingTask task) {
+        Map<String, Object> payload = Json.readMap(task.payloadJson());
+        UUID namespaceId =
+                UUID.fromString(Json.requiredString(payload, MatchingFields.NAMESPACE_ID));
+        String workflowId = Json.requiredString(payload, MatchingFields.WORKFLOW_ID);
+        UUID runId = UUID.fromString(Json.requiredString(payload, MatchingFields.RUN_ID));
+        String queryId = Json.requiredString(payload, MatchingFields.QUERY_ID);
+        String queryType = Json.requiredString(payload, MatchingFields.QUERY_TYPE);
+        boolean strong = Json.boolValue(payload, MatchingFields.STRONG, true);
+        int shardId = support.shardIdFor(namespaceId, workflowId);
+        support.ensureOwned(shardId);
+        LoadedExecution loaded;
+        try {
+            loaded = support.load(shardId, namespaceId, workflowId, runId);
+        } catch (HistoryException e) {
+            if (e.code() == Code.NOT_FOUND) {
+                return Optional.empty();
+            }
+            throw e;
+        }
+        ExecutionRecord execution = loaded.execution();
+        List<HistoryEvent> history =
+                support.executionStore()
+                        .getHistory(
+                                shardId,
+                                namespaceId,
+                                workflowId,
+                                runId,
+                                1,
+                                Long.MAX_VALUE,
+                                10_000_000);
+        PolledWorkflowTask.QueryTask query =
+                new PolledWorkflowTask.QueryTask(
+                        queryId,
+                        queryType,
+                        payload.get(MatchingFields.QUERY_ARGS),
+                        strong,
+                        task.taskId(),
+                        task.queueName(),
+                        task.partitionKey(),
+                        task.createdAt());
+        return Optional.of(
+                new PolledWorkflowTask(
+                        "",
+                        namespaceId,
+                        workflowId,
+                        runId,
+                        execution.workflowType(),
+                        execution.taskQueue(),
+                        0,
+                        0,
+                        0,
+                        0,
+                        task.createdAt(),
+                        null,
+                        history,
+                        false,
+                        null,
+                        strong ? history.size() : 0,
+                        null,
+                        List.of(),
+                        false,
+                        query));
     }
 
     WorkflowHistory historyForTask(String taskToken, String nextPageToken) {
@@ -294,8 +399,9 @@ final class WorkflowTaskHandler {
         events.add(completed);
         state.apply(completed);
 
-        WorkflowStatus closeStatus =
+        WorkflowCommandProcessor.ApplyResult applyResult =
                 WorkflowCommandProcessor.apply(
+                        support,
                         token,
                         execution,
                         state,
@@ -304,11 +410,58 @@ final class WorkflowTaskHandler {
                         events,
                         tasks,
                         safeCommands);
+        WorkflowStatus closeStatus = applyResult.closeStatus();
+        ContinuedRun continuedRun = null;
         if (closeStatus != null) {
+            long lastEventId = HistorySupport.lastEventId(events);
+            if (closeStatus == WorkflowStatus.CONTINUED_AS_NEW
+                    && applyResult.continueAsNew() != null) {
+                continuedRun =
+                        buildContinuedRun(
+                                context.shardId(),
+                                execution,
+                                state,
+                                applyResult.continueAsNew(),
+                                now);
+                tasks.addAll(
+                        ClosingTasks.forClose(
+                                execution,
+                                state,
+                                now,
+                                null,
+                                null,
+                                null,
+                                null,
+                                lastEventId,
+                                false));
+            } else {
+                Map<String, Object> closeData =
+                        Json.readMap(events.get(events.size() - 1).dataJson());
+                Object result =
+                        closeStatus == WorkflowStatus.COMPLETED
+                                ? closeData.get(HistoryFields.RESULT)
+                                : null;
+                Object failure =
+                        closeStatus == WorkflowStatus.FAILED
+                                ? closeData.get(HistoryFields.FAILURE)
+                                : null;
+                Object details =
+                        closeStatus == WorkflowStatus.CANCELED
+                                ? closeData.get(HistoryFields.DETAILS)
+                                : null;
+                tasks.addAll(
+                        ClosingTasks.forClose(
+                                execution,
+                                state,
+                                now,
+                                ClosingTasks.statusFor(closeStatus),
+                                result,
+                                failure,
+                                details,
+                                lastEventId,
+                                true));
+            }
             state.clear();
-            tasks.add(
-                    HistorySupport.visibilityCloseTask(
-                            execution, now, HistorySupport.lastEventId(events)));
         } else {
             if (stickyAttributes != null) {
                 state.setStickyHint(
@@ -316,7 +469,7 @@ final class WorkflowTaskHandler {
             } else {
                 state.clearStickyHint();
             }
-            if (unreadEvents) {
+            if (unreadEvents || !state.pendingUpdateRequests().isEmpty()) {
                 tasks.addAll(
                         WorkflowTaskScheduler.scheduleIfAbsent(
                                 context.shardId(), execution, state, events, now));
@@ -325,15 +478,21 @@ final class WorkflowTaskHandler {
 
         tasks.add(HistorySupport.replicationTask(execution, events, now));
         long lastEventId = HistorySupport.lastEventId(events);
-        ExecutionUpdateRequest update =
+        ExecutionUpdateRequest.Builder updateBuilder =
                 support.updateBuilder(context.shardId(), context.rangeId(), execution)
                         .events(events)
                         .tasks(tasks)
                         .snapshot(new ExecutionSnapshot(lastEventId, state.toSnapshotJson(), now))
                         .closeStatus(closeStatus)
-                        .closeTime(closeStatus == null ? null : now)
-                        .build();
-        support.apply(update);
+                        .closeTime(closeStatus == null ? null : now);
+        if (applyResult.searchAttributesJson() != null) {
+            updateBuilder.searchAttributesJson(applyResult.searchAttributesJson());
+        }
+        if (continuedRun != null) {
+            updateBuilder.continuedRun(continuedRun);
+        }
+        support.apply(updateBuilder.build());
+        updates.completeOutcomes(execution.runId(), applyResult.updateOutcomes());
         support.ackMatchingTask(token, MatchingTaskKind.WORKFLOW);
     }
 
@@ -528,6 +687,87 @@ final class WorkflowTaskHandler {
                         .snapshot(new ExecutionSnapshot(lastEventId, state.toSnapshotJson(), now))
                         .build();
         support.apply(update);
+    }
+
+    private ContinuedRun buildContinuedRun(
+            int shardId,
+            ExecutionRecord execution,
+            WorkflowState state,
+            Map<String, Object> attrs,
+            Instant now) {
+        UUID newRunId = UUID.fromString(Json.requiredString(attrs, HistoryFields.NEW_RUN_ID));
+        String workflowType = Json.string(attrs, HistoryFields.WORKFLOW_TYPE);
+        if (workflowType == null || workflowType.isBlank()) {
+            workflowType = execution.workflowType();
+        }
+        String taskQueue = Json.string(attrs, HistoryFields.TASK_QUEUE);
+        if (taskQueue == null || taskQueue.isBlank()) {
+            taskQueue = execution.taskQueue();
+        }
+        Map<String, Object> memo = asMap(attrs.get(HistoryFields.MEMO));
+        Map<String, Object> searchAttrs = asMap(attrs.get(HistoryFields.SEARCH_ATTRIBUTES));
+        if (!searchAttrs.isEmpty()) {
+            SearchAttributes.validateAndConvert(
+                    searchAttrs, support.metadataStore().listSearchAttributes());
+        }
+        StartWorkflowRequest next =
+                StartWorkflowRequest.builder()
+                        .namespaceId(execution.namespaceId())
+                        .workflowId(execution.workflowId())
+                        .workflowType(workflowType)
+                        .taskQueue(taskQueue)
+                        .input(attrs.get(HistoryFields.INPUT))
+                        .workflowExecutionTimeoutMs(
+                                Json.longValue(attrs, HistoryFields.WORKFLOW_EXECUTION_TIMEOUT_MS, 0))
+                        .workflowRunTimeoutMs(
+                                Json.longValue(attrs, HistoryFields.WORKFLOW_RUN_TIMEOUT_MS, 0))
+                        .workflowTaskTimeoutMs(
+                                Json.longValue(
+                                        attrs,
+                                        HistoryFields.WORKFLOW_TASK_TIMEOUT_MS,
+                                        state.workflowTaskTimeoutMs()))
+                        .memo(memo)
+                        .searchAttributes(searchAttrs)
+                        .identity(Json.string(attrs, HistoryFields.IDENTITY))
+                        .buildId(execution.buildId())
+                        .parentWorkflowId(state.parentWorkflowId())
+                        .parentRunId(state.parentRunId())
+                        .parentInitiatedEventId(state.parentInitiatedEventId())
+                        .rootWorkflowId(execution.rootWorkflowId())
+                        .build();
+        List<HistoryEvent> newEvents =
+                WorkflowStarter.startEvents(next, newRunId, now, execution.runId().toString());
+        List<ShardTask> newTasks =
+                WorkflowStarter.startTasks(next, newRunId, shardId, now, newEvents);
+        return ContinuedRun.builder()
+                .shardId(shardId)
+                .namespaceId(execution.namespaceId())
+                .workflowId(execution.workflowId())
+                .runId(newRunId)
+                .workflowType(workflowType)
+                .taskQueue(taskQueue)
+                .startTime(now)
+                .retentionDays(execution.retentionDays())
+                .memoJson(memo.isEmpty() ? null : Json.write(memo))
+                .searchAttributesJson(searchAttrs.isEmpty() ? null : Json.write(searchAttrs))
+                .buildId(execution.buildId())
+                .parentWorkflowId(state.parentWorkflowId())
+                .rootWorkflowId(execution.rootWorkflowId())
+                .events(newEvents)
+                .tasks(newTasks)
+                .build();
+    }
+
+    private static Map<String, Object> asMap(Object value) {
+        Map<String, Object> result = new LinkedHashMap<>();
+        if (value instanceof Map<?, ?> map) {
+            for (Map.Entry<?, ?> entry : map.entrySet()) {
+                if (entry.getKey() != null) {
+                    result.put(entry.getKey().toString(), entry.getValue());
+                }
+            }
+        }
+        return result;
     }
 
     private static boolean isStickyPartition(String partitionKey) {

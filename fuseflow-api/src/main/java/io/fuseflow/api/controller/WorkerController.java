@@ -84,6 +84,17 @@ public class WorkerController {
         return Map.of();
     }
 
+    @PostMapping("/workflow-tasks/respond-query")
+    public Map<String, Object> respondQueryTask(
+            @PathVariable String ns, @RequestBody RespondQueryBody body) {
+        namespaceLookup.require(ns);
+        if (body == null) {
+            throw new HistoryException(Code.INVALID_ARGUMENT, "Response body is required");
+        }
+        engine.respondQueryTaskCompleted(body.queryId(), body.result(), body.failure());
+        return Map.of();
+    }
+
     @PostMapping("/workflow-tasks/fail")
     public Map<String, Object> failWorkflowTask(
             @PathVariable String ns, @RequestBody FailWorkflowBody body) {
@@ -256,6 +267,9 @@ public class WorkerController {
     }
 
     public record CommandBody(String commandType, Map<String, Object> attributes) {
+    }
+
+    public record RespondQueryBody(String queryId, Object result, Object failure) {
     }
 
     public record RespondWorkflowBody(

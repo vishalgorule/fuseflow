@@ -9,6 +9,7 @@ import io.fuseflow.persistence.spi.model.PartitionLease;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -39,12 +40,34 @@ public interface TaskStore {
      * Atomically claims up to {@code maxCount} ready tasks and marks them dispatched. Fails with
      * Fenced on a stale partition lease.
      */
-    List<MatchingTask> poll(
+    default List<MatchingTask> poll(
             UUID namespaceId,
             String queueName,
             String partitionKey,
             long rangeId,
             MatchingTaskKind kind,
+            int maxCount,
+            Duration deliveryLease) {
+        return pollAny(
+                namespaceId,
+                queueName,
+                partitionKey,
+                rangeId,
+                kind == null ? Set.of() : Set.of(kind),
+                maxCount,
+                deliveryLease);
+    }
+
+    /**
+     * Atomically claims ready tasks whose kind is in {@code kinds} (empty means all kinds). Used
+     * by workflow pollers that accept both workflow tasks and query tasks.
+     */
+    List<MatchingTask> pollAny(
+            UUID namespaceId,
+            String queueName,
+            String partitionKey,
+            long rangeId,
+            Set<MatchingTaskKind> kinds,
             int maxCount,
             Duration deliveryLease);
 

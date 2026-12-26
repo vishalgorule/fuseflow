@@ -40,4 +40,11 @@ public interface VisibilityStore {
     long count(UUID namespaceId, VisibilityQuery query);
 
     void delete(UUID namespaceId, String workflowId, UUID runId);
+
+    /**
+     * Returns true when any indexed visibility attribute row uses this attribute name.
+     */
+    default boolean isSearchAttributeInUse(String name) {
+        return false;
+    }
 }

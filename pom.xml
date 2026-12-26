@@ -25,6 +25,7 @@
         <module>fuseflow-matching</module>
         <module>fuseflow-api</module>
         <module>fuseflow-internal-worker</module>
+        <module>fuseflow-example</module>
     </modules>
 
     <properties>

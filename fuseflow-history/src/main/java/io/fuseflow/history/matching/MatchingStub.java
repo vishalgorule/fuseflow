@@ -18,6 +18,8 @@ public interface MatchingStub {
 
     void enqueueActivityTask(ActivityTaskRequest request);
 
+    void enqueueQueryTask(QueryTaskRequest request);
+
     Optional<MatchingTask> pollWorkflowTask(PollWorkflowTaskRequest request);
 
     Optional<MatchingTask> pollActivityTask(PollActivityTaskRequest request);

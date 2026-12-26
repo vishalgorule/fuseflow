@@ -33,6 +33,7 @@ public class ApiExceptionHandler {
                     case ALREADY_EXISTS -> HttpStatus.CONFLICT;
                     case FAILED_PRECONDITION -> HttpStatus.PRECONDITION_FAILED;
                     case RESOURCE_EXHAUSTED -> HttpStatus.TOO_MANY_REQUESTS;
+                    case DEADLINE_EXCEEDED -> HttpStatus.GATEWAY_TIMEOUT;
                     case UNAVAILABLE, OWNER_MISMATCH -> HttpStatus.SERVICE_UNAVAILABLE;
                     case NONDETERMINISTIC -> HttpStatus.CONFLICT;
                     case UNIMPLEMENTED -> HttpStatus.NOT_IMPLEMENTED;

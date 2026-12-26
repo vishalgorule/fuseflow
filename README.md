@@ -4,14 +4,15 @@ Distributed workflow orchestration platform. The architecture plan is in
 [`docs/`](docs/README.md).
 
 M1 (storage SPI and Postgres reference backend), M2 (API service, history core, and
-workflow tasks), and M3 (matching service, real workers, retries, sticky execution) are
-complete. `fuseflow-matching` owns task queue partitions, leases, durable backlog,
-long poll, dispatch leases, rate limits, backlog caps, and no-poller alerts.
-`fuseflow-history` runs workflow and activity lifecycles, server-side retries, timeouts,
-heartbeats, and sticky fallback. `fuseflow-api` serves REST and gRPC worker calls.
-`fuseflow-sdk` provides the Java worker with partition and sticky pollers, activity
-pollers, chunked history, and an LRU workflow state cache. The next milestone is M4
-(full workflow features). The `dev` profile wires API, history, and matching in one
+workflow tasks), M3 (matching service, real workers, retries, sticky execution), and
+M4 (full workflow features) are complete. `fuseflow-matching` owns task queue partitions,
+leases, durable backlog, long poll, dispatch leases, rate limits, backlog caps, and
+no-poller alerts. `fuseflow-history` runs workflow and activity lifecycles, server-side
+retries, timeouts, heartbeats, sticky fallback, signals, updates, child workflows,
+timers, cancellation, search attributes, and visibility queries. `fuseflow-api` serves
+REST and gRPC worker calls. `fuseflow-sdk` provides the Java worker with partition and
+sticky pollers, activity pollers, chunked history, an LRU workflow state cache, and full
+workflow context APIs. The `dev` profile wires API, history, and matching in one
 process.
 
 ## Requirements
@@ -43,6 +44,31 @@ docker compose logs dev
 ```
 
 The API listens on `http://localhost:8080`. The health endpoints are on port 8081.
+
+## Run end to end
+
+Run the order workflow through the real backend and SDK worker:
+
+```bash
+./scripts/run-e2e.sh          # start services, run worker and workflow, print result
+./scripts/run-e2e.sh --stop   # also stop the backend and Compose services at the end
+./scripts/stop.sh             # stop worker, backend, and Compose services
+./scripts/stop.sh --volumes   # also delete local PostgreSQL data
+```
+
+The scripts start PostgreSQL, apply migrations, and start the `dev` backend in the
+background. Logs and PID files are in `.run/`. The end-to-end script starts the worker in
+`fuseflow-example`, then:
+
+1. registers the `orders` namespace and the `OrderStatus` search attribute,
+2. starts `OrderWorkflow` with REST,
+3. waits for the `PaymentActivity` result and the `awaiting-approval` query status,
+4. sends the `approve` signal,
+5. checks the `COMPLETED` status, the summary query, the history events, and visibility.
+
+Reuse the existing jars with `--no-build`. Use `scripts/start.sh` to start only the
+backend. The worker reads `FUSEFLOW_ENDPOINT` (default `localhost:9090`),
+`FUSEFLOW_NAMESPACE`, and `FUSEFLOW_TASK_QUEUE` (both default `orders`).
 
 Stop and reset local data:
 
@@ -88,6 +114,7 @@ override them. Do not commit `.env`.
 | `fuseflow-matching` | service | Owns task queue partitions and dispatch (M3) |
 | `fuseflow-api` | service | REST and gRPC API for clients, workers, and dashboard (M2) |
 | `fuseflow-internal-worker` | service | Runs system workflows in `fuseflow-system` (M5) |
+| `fuseflow-example` | example | Order workflow and worker for local end-to-end runs |
 | `fuseflow-sdk` | library | Java SDK: annotations, replay, worker loops (M2) |
 | `fuseflow-dashboard` | React app | Browser console (M8) |
 

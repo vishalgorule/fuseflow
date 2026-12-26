@@ -6,8 +6,12 @@ import io.fuseflow.api.support.RequestParsing;
 import io.fuseflow.history.error.HistoryException;
 import io.fuseflow.history.error.HistoryException.Code;
 import io.fuseflow.history.json.Json;
+import io.fuseflow.history.model.QueryWorkflowResult;
+import io.fuseflow.history.model.SignalWorkflowRequest;
 import io.fuseflow.history.model.StartWorkflowRequest;
 import io.fuseflow.history.model.StartWorkflowResult;
+import io.fuseflow.history.model.UpdateWorkflowRequest;
+import io.fuseflow.history.model.UpdateWorkflowResult;
 import io.fuseflow.history.visibility.VisibilityQueryParser;
 import io.fuseflow.history.model.WorkflowDescription;
 import io.fuseflow.history.model.WorkflowHistory;
@@ -162,6 +166,157 @@ public class WorkflowController {
         return Map.of();
     }
 
+    @PostMapping("/{workflowId}/signal")
+    public Map<String, Object> signal(
+            @PathVariable String ns,
+            @PathVariable String workflowId,
+            @RequestBody SignalBody body) {
+        Namespace namespace = namespaceLookup.require(ns);
+        if (body == null) {
+            throw new HistoryException(Code.INVALID_ARGUMENT, "Signal request body is required");
+        }
+        engine.signalWorkflow(
+                new SignalWorkflowRequest(
+                        namespace.namespaceId(),
+                        workflowId,
+                        RequestParsing.parseUuidOrNull(body.runId()),
+                        body.signalName(),
+                        body.input(),
+                        body.requestId(),
+                        body.identity()));
+        return Map.of();
+    }
+
+    @PostMapping("/{workflowId}/signal-with-start")
+    public Map<String, Object> signalWithStart(
+            @PathVariable String ns,
+            @PathVariable String workflowId,
+            @RequestBody SignalWithStartBody body) {
+        Namespace namespace = namespaceLookup.require(ns);
+        if (body == null) {
+            throw new HistoryException(
+                    Code.INVALID_ARGUMENT, "Signal-with-start request body is required");
+        }
+        StartWorkflowRequest start =
+                StartWorkflowRequest.builder()
+                        .namespaceId(namespace.namespaceId())
+                        .workflowId(workflowId)
+                        .workflowType(body.workflowType())
+                        .taskQueue(body.taskQueue())
+                        .input(body.input())
+                        .workflowExecutionTimeoutMs(
+                                body.workflowExecutionTimeoutMs() == null
+                                        ? 0
+                                        : body.workflowExecutionTimeoutMs())
+                        .workflowRunTimeoutMs(
+                                body.workflowRunTimeoutMs() == null
+                                        ? 0
+                                        : body.workflowRunTimeoutMs())
+                        .workflowTaskTimeoutMs(
+                                body.workflowTaskTimeoutMs() == null
+                                        ? 10_000
+                                        : body.workflowTaskTimeoutMs())
+                        .requestId(body.requestId())
+                        .memo(body.memo())
+                        .searchAttributes(body.searchAttributes())
+                        .reusePolicy(RequestParsing.parseReusePolicy(body.workflowIdReusePolicy()))
+                        .conflictPolicy(
+                                RequestParsing.parseConflictPolicy(body.workflowIdConflictPolicy()))
+                        .identity(body.identity())
+                        .buildId(body.buildId())
+                        .build();
+        StartWorkflowResult result =
+                engine.signalWithStart(start, body.signalName(), body.signalInput());
+        Map<String, Object> response = new LinkedHashMap<>();
+        response.put("namespace", namespace.name());
+        response.put("workflowId", result.workflowId());
+        response.put("runId", result.runId());
+        response.put("started", result.started());
+        return response;
+    }
+
+    @PostMapping("/{workflowId}/cancel")
+    public Map<String, Object> cancel(
+            @PathVariable String ns,
+            @PathVariable String workflowId,
+            @RequestBody(required = false) CancelWorkflowBody body) {
+        Namespace namespace = namespaceLookup.require(ns);
+        String cause = null;
+        if (body != null) {
+            cause = body.cause() != null ? body.cause() : body.reason();
+        }
+        engine.requestCancelWorkflow(
+                namespace.namespaceId(),
+                workflowId,
+                body == null ? null : RequestParsing.parseUuidOrNull(body.runId()),
+                cause,
+                body == null ? null : body.identity());
+        return Map.of();
+    }
+
+    @PostMapping("/{workflowId}/query")
+    public Map<String, Object> query(
+            @PathVariable String ns,
+            @PathVariable String workflowId,
+            @RequestBody QueryBody body) {
+        Namespace namespace = namespaceLookup.require(ns);
+        if (body == null) {
+            throw new HistoryException(Code.INVALID_ARGUMENT, "Query request body is required");
+        }
+        QueryWorkflowResult result =
+                engine.queryWorkflow(
+                        namespace.namespaceId(),
+                        workflowId,
+                        RequestParsing.parseUuidOrNull(body.runId()),
+                        body.queryType(),
+                        body.args(),
+                        body.consistency(),
+                        body.queryRejectCondition(),
+                        body.timeoutMs() == null
+                                ? java.time.Duration.ofSeconds(10)
+                                : java.time.Duration.ofMillis(body.timeoutMs()));
+        Map<String, Object> response = new LinkedHashMap<>();
+        response.put("queryType", body.queryType());
+        response.put("result", result.result());
+        if (result.failure() != null) {
+            response.put("failure", result.failure());
+        }
+        return response;
+    }
+
+    @PostMapping("/{workflowId}/updates")
+    public Map<String, Object> update(
+            @PathVariable String ns,
+            @PathVariable String workflowId,
+            @RequestBody UpdateBody body) {
+        Namespace namespace = namespaceLookup.require(ns);
+        if (body == null) {
+            throw new HistoryException(Code.INVALID_ARGUMENT, "Update request body is required");
+        }
+        String updateName = body.updateName() != null ? body.updateName() : body.updateType();
+        UpdateWorkflowResult result =
+                engine.updateWorkflow(
+                        new UpdateWorkflowRequest(
+                                namespace.namespaceId(),
+                                workflowId,
+                                RequestParsing.parseUuidOrNull(body.runId()),
+                                body.updateId(),
+                                updateName,
+                                body.input(),
+                                body.waitForStage(),
+                                body.timeoutMs() == null
+                                        ? java.time.Duration.ofSeconds(10)
+                                        : java.time.Duration.ofMillis(body.timeoutMs())));
+        Map<String, Object> response = new LinkedHashMap<>();
+        response.put("updateId", result.updateId());
+        response.put("stage", result.stage());
+        response.put("result", result.result());
+        if (result.failure() != null) {
+            response.put("failure", result.failure());
+        }
+        return response;
+    }
+
     private static StartWorkflowRequest startRequest(Namespace namespace, StartWorkflowBody body) {
         return StartWorkflowRequest.builder()
                 .namespaceId(namespace.namespaceId())
@@ -223,5 +378,54 @@ public class WorkflowController {
 
     public record TerminateWorkflowBody(
             String runId, String reason, Object details, String identity) {
+    }
+
+    public record SignalBody(
+            String signalName,
+            Object input,
+            String requestId,
+            String identity,
+            String runId) {
+    }
+
+    public record SignalWithStartBody(
+            String workflowType,
+            String taskQueue,
+            Object input,
+            Long workflowExecutionTimeoutMs,
+            Long workflowRunTimeoutMs,
+            Long workflowTaskTimeoutMs,
+            String workflowIdReusePolicy,
+            String workflowIdConflictPolicy,
+            String requestId,
+            Map<String, Object> memo,
+            Map<String, Object> searchAttributes,
+            String identity,
+            String buildId,
+            String signalName,
+            Object signalInput) {
+    }
+
+    public record CancelWorkflowBody(
+            String runId, String cause, String reason, String identity) {
+    }
+
+    public record QueryBody(
+            String queryType,
+            Object args,
+            String consistency,
+            String queryRejectCondition,
+            String runId,
+            Long timeoutMs) {
+    }
+
+    public record UpdateBody(
+            String updateId,
+            String updateName,
+            String updateType,
+            Object input,
+            String waitForStage,
+            String runId,
+            Long timeoutMs) {
     }
 }

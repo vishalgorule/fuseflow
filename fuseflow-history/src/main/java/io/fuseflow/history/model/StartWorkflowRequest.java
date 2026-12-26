@@ -24,7 +24,12 @@ public record StartWorkflowRequest(
         ReusePolicy reusePolicy,
         ConflictPolicy conflictPolicy,
         String identity,
-        String buildId) {
+        String buildId,
+        String parentWorkflowId,
+        UUID parentRunId,
+        long parentInitiatedEventId,
+        String parentClosePolicy,
+        String rootWorkflowId) {
 
     public static Builder builder() {
         return new Builder();
@@ -46,6 +51,11 @@ public record StartWorkflowRequest(
         private ConflictPolicy conflictPolicy = ConflictPolicy.FAIL;
         private String identity;
         private String buildId;
+        private String parentWorkflowId;
+        private UUID parentRunId;
+        private long parentInitiatedEventId;
+        private String parentClosePolicy;
+        private String rootWorkflowId;
 
         public Builder namespaceId(UUID value) {
             this.namespaceId = value;
@@ -122,6 +132,31 @@ public record StartWorkflowRequest(
             return this;
         }
 
+        public Builder parentWorkflowId(String value) {
+            this.parentWorkflowId = value;
+            return this;
+        }
+
+        public Builder parentRunId(UUID value) {
+            this.parentRunId = value;
+            return this;
+        }
+
+        public Builder parentInitiatedEventId(long value) {
+            this.parentInitiatedEventId = value;
+            return this;
+        }
+
+        public Builder parentClosePolicy(String value) {
+            this.parentClosePolicy = value;
+            return this;
+        }
+
+        public Builder rootWorkflowId(String value) {
+            this.rootWorkflowId = value;
+            return this;
+        }
+
         public StartWorkflowRequest build() {
             return new StartWorkflowRequest(
                     namespaceId,
@@ -138,7 +173,12 @@ public record StartWorkflowRequest(
                     reusePolicy,
                     conflictPolicy,
                     identity,
-                    buildId);
+                    buildId,
+                    parentWorkflowId,
+                    parentRunId,
+                    parentInitiatedEventId,
+                    parentClosePolicy,
+                    rootWorkflowId);
         }
     }
 }

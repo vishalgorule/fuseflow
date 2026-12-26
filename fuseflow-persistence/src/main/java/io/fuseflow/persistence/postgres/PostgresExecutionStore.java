@@ -6,6 +6,7 @@ import io.fuseflow.persistence.spi.model.CreateExecutionRequest;
 import io.fuseflow.persistence.spi.model.CreateExecutionRequest.ConflictPolicy;
 import io.fuseflow.persistence.spi.model.CreateExecutionResult;
 import io.fuseflow.persistence.spi.model.CreateExecutionResult.CreateOutcome;
+import io.fuseflow.persistence.spi.model.ContinuedRun;
 import io.fuseflow.persistence.spi.model.CurrentExecution;
 import io.fuseflow.persistence.spi.model.ExecutionLoad;
 import io.fuseflow.persistence.spi.model.ExecutionRecord;
@@ -468,7 +469,9 @@ public final class PostgresExecutionStore implements ExecutionStore {
                                     + schema
                                     + ".executions SET next_event_id = :nextEventId,"
                                     + " db_record_version = :recordVersion, status = :status,"
-                                    + " close_time = :closeTime"
+                                    + " close_time = :closeTime,"
+                                    + " search_attributes = COALESCE(CAST(:searchAttributes AS jsonb),"
+                                    + " search_attributes)"
                                     + " WHERE shard_id = :shardId AND namespace_id = :namespaceId"
                                     + " AND workflow_id = :workflowId AND run_id = :runId";
                     jdbc.sql(updateSql)
@@ -476,6 +479,7 @@ public final class PostgresExecutionStore implements ExecutionStore {
                             .param("recordVersion", newRecordVersion)
                             .param("status", newStatus.name())
                             .param("closeTime", ts(newCloseTime))
+                            .param("searchAttributes", request.searchAttributesJson(), Types.VARCHAR)
                             .param("shardId", request.shardId())
                             .param("namespaceId", request.namespaceId())
                             .param("workflowId", request.workflowId())
@@ -514,6 +518,10 @@ public final class PostgresExecutionStore implements ExecutionStore {
                     }
 
                     insertTasks(request.shardId(), request.tasks());
+
+                    if (request.continuedRun() != null) {
+                        insertContinuedRun(request.continuedRun());
+                    }
                     return new ExecutionUpdateResult(newNextEventId, newRecordVersion);
                 });
     }
@@ -766,6 +774,53 @@ public final class PostgresExecutionStore implements ExecutionStore {
         if (updated == 0) {
             throw new StoreException.Fenced("Shard is not owned at range id " + rangeId);
         }
+    }
+
+    private void insertContinuedRun(ContinuedRun run) {
+        long nextEventId = validateContiguousEvents(1, run.events());
+        String insertExecution =
+                "INSERT INTO "
+                        + schema
+                        + ".executions (shard_id, namespace_id, workflow_id, run_id, workflow_type,"
+                        + " task_queue, status, start_time, next_event_id, db_record_version, memo,"
+                        + " search_attributes, build_id, parent_workflow_id, root_workflow_id,"
+                        + " request_id, retention_days)"
+                        + " VALUES (:shardId, :namespaceId, :workflowId, :runId, :workflowType,"
+                        + " :taskQueue, 'RUNNING', :startTime, :nextEventId, 0,"
+                        + " CAST(:memo AS jsonb), CAST(:searchAttributes AS jsonb), :buildId,"
+                        + " :parentWorkflowId, :rootWorkflowId, NULL, :retentionDays)";
+        jdbc.sql(insertExecution)
+                .param("shardId", run.shardId())
+                .param("namespaceId", run.namespaceId())
+                .param("workflowId", run.workflowId())
+                .param("runId", run.runId())
+                .param("workflowType", run.workflowType())
+                .param("taskQueue", run.taskQueue())
+                .param("startTime", ts(run.startTime()))
+                .param("nextEventId", nextEventId)
+                .param("memo", run.memoJson())
+                .param("searchAttributes", run.searchAttributesJson())
+                .param("buildId", run.buildId())
+                .param("parentWorkflowId", run.parentWorkflowId())
+                .param("rootWorkflowId", run.rootWorkflowId())
+                .param("retentionDays", run.retentionDays(), Types.INTEGER)
+                .update();
+        String upsertCurrent =
+                "UPDATE "
+                        + schema
+                        + ".current_executions SET run_id = :runId, status = 'RUNNING',"
+                        + " db_record_version = 0, updated_at = now()"
+                        + " WHERE shard_id = :shardId AND namespace_id = :namespaceId"
+                        + " AND workflow_id = :workflowId";
+        jdbc.sql(upsertCurrent)
+                .param("runId", run.runId())
+                .param("shardId", run.shardId())
+                .param("namespaceId", run.namespaceId())
+                .param("workflowId", run.workflowId())
+                .update();
+        insertEvents(
+                run.shardId(), run.namespaceId(), run.workflowId(), run.runId(), run.events());
+        insertTasks(run.shardId(), run.tasks());
     }
 
     /**

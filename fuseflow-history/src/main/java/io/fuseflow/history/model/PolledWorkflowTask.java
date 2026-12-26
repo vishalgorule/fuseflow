@@ -8,6 +8,8 @@ import java.util.UUID;
 
 /**
  * Workflow task delivered to a worker. The shard owner already recorded WorkflowTaskStarted.
+ * A query delivery uses the same record with {@code query} set and task token empty; queries do
+ * not write history events.
  */
 public record PolledWorkflowTask(
         String taskToken,
@@ -26,7 +28,14 @@ public record PolledWorkflowTask(
         boolean sticky,
         String stickyQueueName,
         long historyLength,
-        String nextPageToken) {
+        String nextPageToken,
+        List<PendingUpdate> pendingUpdates,
+        boolean cancelRequested,
+        QueryTask query) {
+
+    public PolledWorkflowTask {
+        pendingUpdates = pendingUpdates == null ? List.of() : List.copyOf(pendingUpdates);
+    }
 
     public PolledWorkflowTask(
             String taskToken,
@@ -59,6 +68,24 @@ public record PolledWorkflowTask(
                 false,
                 null,
                 history == null ? 0 : history.size(),
+                null,
+                List.of(),
+                false,
                 null);
+    }
+
+    public record PendingUpdate(
+            String updateId, String name, Object input, String requestId) {
+    }
+
+    public record QueryTask(
+            String queryId,
+            String queryType,
+            Object queryArgs,
+            boolean strong,
+            UUID matchingTaskId,
+            String queueName,
+            String partitionKey,
+            Instant scheduledTime) {
     }
 }

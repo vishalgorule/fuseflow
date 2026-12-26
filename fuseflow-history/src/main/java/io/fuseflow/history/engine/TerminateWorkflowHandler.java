@@ -54,10 +54,24 @@ final class TerminateWorkflowHandler {
         HistoryEvent terminated =
                 new HistoryEvent(
                         nextEventId, now, EventTypes.WORKFLOW_EXECUTION_TERMINATED, Json.write(data));
-        List<ShardTask> tasks = new ArrayList<>();
-        tasks.add(HistorySupport.visibilityCloseTask(execution, now, nextEventId));
-        tasks.add(HistorySupport.replicationTask(execution, List.of(terminated), now));
         WorkflowState state = loaded.state();
+        List<ShardTask> tasks =
+                new ArrayList<>(
+                        ClosingTasks.forClose(
+                                execution,
+                                state,
+                                now,
+                                EventTypes.PARENT_EVENT_TERMINATED,
+                                null,
+                                Map.of(
+                                        HistoryFields.REASON,
+                                        reason == null ? "" : reason,
+                                        HistoryFields.DETAILS,
+                                        details == null ? "" : details),
+                                details,
+                                nextEventId,
+                                true));
+        tasks.add(HistorySupport.replicationTask(execution, List.of(terminated), now));
         state.clear();
         ExecutionUpdateRequest update =
                 support.updateBuilder(shardId, rangeId, execution)
