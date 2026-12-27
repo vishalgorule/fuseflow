@@ -5,15 +5,13 @@ import io.fuseflow.internalworker.rebalance.RebalanceCoordinatorWorkflowImpl;
 import io.fuseflow.internalworker.schedule.ScheduleFireActivityImpl;
 import io.fuseflow.internalworker.schedule.ScheduleStateActivityImpl;
 import io.fuseflow.internalworker.schedule.ScheduleWorkflowImpl;
-import io.fuseflow.persistence.spi.ExecutionStore;
-import io.fuseflow.persistence.spi.MetadataStore;
-import io.fuseflow.persistence.spi.TaskStore;
 import io.fuseflow.sdk.worker.Worker;
 
 import java.time.Clock;
 
 /**
- * Builds and runs the SDK worker that hosts system workflows and their activities.
+ * Builds and runs the SDK worker that hosts system workflows and their activities. The worker is
+ * stateless: all state and workflow calls go through API, history, and matching gRPC services.
  */
 public final class InternalWorkerRuntime implements AutoCloseable {
 
@@ -22,9 +20,7 @@ public final class InternalWorkerRuntime implements AutoCloseable {
 
     public InternalWorkerRuntime(
             InternalWorkerClient client,
-            MetadataStore metadataStore,
-            ExecutionStore executionStore,
-            TaskStore taskStore,
+            BackendAdminClient adminClient,
             Clock clock,
             String identity) {
         this.worker =
@@ -35,11 +31,9 @@ public final class InternalWorkerRuntime implements AutoCloseable {
                         .identity(identity)
                         .addWorkflow(ScheduleWorkflowImpl.class)
                         .addWorkflow(RebalanceCoordinatorWorkflowImpl.class)
-                        .addActivity(new ScheduleStateActivityImpl(metadataStore, clock))
-                        .addActivity(new ScheduleFireActivityImpl(client, metadataStore, clock, identity))
-                        .addActivity(
-                                new RebalanceActivityImpl(
-                                        metadataStore, executionStore, taskStore, clock))
+                        .addActivity(new ScheduleStateActivityImpl(client, clock))
+                        .addActivity(new ScheduleFireActivityImpl(client, clock, identity))
+                        .addActivity(new RebalanceActivityImpl(adminClient))
                         .build();
     }
 

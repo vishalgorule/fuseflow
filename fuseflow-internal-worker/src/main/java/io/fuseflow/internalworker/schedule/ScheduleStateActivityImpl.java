@@ -1,6 +1,6 @@
 package io.fuseflow.internalworker.schedule;
 
-import io.fuseflow.persistence.spi.MetadataStore;
+import io.fuseflow.internalworker.runtime.InternalWorkerClient;
 
 import java.time.Clock;
 import java.time.Instant;
@@ -9,16 +9,16 @@ import java.util.Map;
 import java.util.UUID;
 
 /**
- * Applies schedule state syncs and exposes the clock through an activity result so the workflow
- * stays replay deterministic.
+ * Applies schedule state syncs through the API internal RPC and exposes the clock through an
+ * activity result so the workflow stays replay deterministic.
  */
 public final class ScheduleStateActivityImpl implements ScheduleStateActivity {
 
-    private final MetadataStore metadataStore;
+    private final InternalWorkerClient client;
     private final Clock clock;
 
-    public ScheduleStateActivityImpl(MetadataStore metadataStore, Clock clock) {
-        this.metadataStore = metadataStore;
+    public ScheduleStateActivityImpl(InternalWorkerClient client, Clock clock) {
+        this.client = client;
         this.clock = clock;
     }
 
@@ -27,19 +27,25 @@ public final class ScheduleStateActivityImpl implements ScheduleStateActivity {
         Map<String, Object> safe = input == null ? Map.of() : input;
         String namespaceId = string(safe.get("scheduleNamespaceId"));
         String scheduleId = string(safe.get("scheduleId"));
+        long nowEpochMs = clock.millis();
         if (namespaceId != null && scheduleId != null) {
             boolean paused = Boolean.TRUE.equals(safe.get("paused"));
             Instant lastFire = instant(safe.get("lastFireTimeMs"));
             Instant nextFire = instant(safe.get("nextFireTimeMs"));
             try {
-                metadataStore.updateScheduleState(
-                        UUID.fromString(namespaceId), scheduleId, paused, lastFire, nextFire);
+                nowEpochMs =
+                        client.syncScheduleState(
+                                UUID.fromString(namespaceId),
+                                scheduleId,
+                                paused,
+                                lastFire,
+                                nextFire);
             } catch (RuntimeException ignored) {
                 // Schedule may have been deleted while the workflow is winding down.
             }
         }
         Map<String, Object> result = new LinkedHashMap<>();
-        result.put("nowEpochMs", clock.millis());
+        result.put("nowEpochMs", nowEpochMs);
         return result;
     }
 

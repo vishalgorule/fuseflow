@@ -1,6 +1,6 @@
 package io.fuseflow.api.support;
 
-import io.fuseflow.history.error.HistoryException;
+import io.fuseflow.contracts.error.HistoryException;
 import io.fuseflow.persistence.spi.StoreException;
 
 import org.slf4j.Logger;

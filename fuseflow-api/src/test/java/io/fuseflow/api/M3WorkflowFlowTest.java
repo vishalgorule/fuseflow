@@ -16,10 +16,10 @@ import io.fuseflow.api.v1.RespondWorkflowTaskCompletedRequest;
 import io.fuseflow.api.v1.StickyAttributes;
 import io.fuseflow.api.v1.WorkerCommand;
 import io.fuseflow.api.v1.WorkflowServiceGrpc;
-import io.fuseflow.history.json.Json;
-import io.fuseflow.history.matching.WorkflowTaskRequest;
-import io.fuseflow.history.model.PollWorkflowTaskRequest;
-import io.fuseflow.history.model.TaskQueueDescription;
+import io.fuseflow.contracts.json.Json;
+import io.fuseflow.contracts.matching.WorkflowTaskRequest;
+import io.fuseflow.contracts.model.PollWorkflowTaskRequest;
+import io.fuseflow.contracts.model.TaskQueueDescription;
 import io.fuseflow.matching.engine.MatchingEngine;
 import io.fuseflow.matching.engine.MatchingRuntime;
 import io.fuseflow.persistence.spi.MetadataStore;
@@ -45,6 +45,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.context.annotation.Import;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -78,11 +79,11 @@ import java.util.concurrent.atomic.AtomicInteger;
         properties = {
                 "spring.grpc.server.inprocess.name=fuseflow-m3-test",
                 "spring.grpc.server.port=0",
-                "fuseflow.history.runtime-enabled=true",
+                "fuseflow.history.inprocess-name=fuseflow-m3-test-history",
+                "fuseflow.matching.inprocess-name=fuseflow-m3-test-matching",
                 "fuseflow.history.node-id=m3-test-node",
                 "fuseflow.history.tick-interval=25ms",
                 "fuseflow.history.renew-interval=250ms",
-                "fuseflow.matching.runtime-enabled=true",
                 "fuseflow.matching.node-id=m3-test-matching",
                 "fuseflow.matching.poll-interval=10ms",
                 "fuseflow.matching.tick-interval=50ms",
@@ -90,6 +91,7 @@ import java.util.concurrent.atomic.AtomicInteger;
                 "fuseflow.matching.alert-window=300ms",
                 "fuseflow.matching.poller-active-window=5s"
         })
+@Import(TestHistoryMatchingConfiguration.class)
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class M3WorkflowFlowTest {
 
@@ -121,7 +123,6 @@ class M3WorkflowFlowTest {
         registry.add("spring.datasource.password", POSTGRES::getPassword);
         registry.add("fuseflow.migrate-on-start", () -> "true");
         registry.add("fuseflow.shard-count", () -> "256");
-        registry.add("fuseflow.history.runtime-enabled", () -> "true");
     }
 
     @BeforeEach

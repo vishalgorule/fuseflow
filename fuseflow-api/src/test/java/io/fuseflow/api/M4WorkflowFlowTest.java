@@ -16,7 +16,7 @@ import io.fuseflow.api.v1.RespondActivityTaskCanceledRequest;
 import io.fuseflow.api.v1.RespondWorkflowTaskCompletedRequest;
 import io.fuseflow.api.v1.WorkerCommand;
 import io.fuseflow.api.v1.WorkflowServiceGrpc;
-import io.fuseflow.history.json.Json;
+import io.fuseflow.contracts.json.Json;
 import io.fuseflow.persistence.spi.MetadataStore;
 import io.fuseflow.persistence.spi.TaskStore;
 import io.fuseflow.sdk.annotation.ActivityInterface;
@@ -41,6 +41,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.context.annotation.Import;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -72,11 +73,11 @@ import java.util.concurrent.TimeUnit;
         properties = {
                 "spring.grpc.server.inprocess.name=fuseflow-m4-test",
                 "spring.grpc.server.port=0",
-                "fuseflow.history.runtime-enabled=true",
+                "fuseflow.history.inprocess-name=fuseflow-m4-test-history",
+                "fuseflow.matching.inprocess-name=fuseflow-m4-test-matching",
                 "fuseflow.history.node-id=m4-test-node",
                 "fuseflow.history.tick-interval=25ms",
                 "fuseflow.history.renew-interval=250ms",
-                "fuseflow.matching.runtime-enabled=true",
                 "fuseflow.matching.node-id=m4-test-matching",
                 "fuseflow.matching.poll-interval=10ms",
                 "fuseflow.matching.tick-interval=50ms",
@@ -84,6 +85,7 @@ import java.util.concurrent.TimeUnit;
                 "fuseflow.matching.alert-window=300ms",
                 "fuseflow.matching.poller-active-window=5s"
         })
+@Import(TestHistoryMatchingConfiguration.class)
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class M4WorkflowFlowTest {
 
@@ -110,7 +112,6 @@ class M4WorkflowFlowTest {
         registry.add("spring.datasource.password", POSTGRES::getPassword);
         registry.add("fuseflow.migrate-on-start", () -> "true");
         registry.add("fuseflow.shard-count", () -> "256");
-        registry.add("fuseflow.history.runtime-enabled", () -> "true");
     }
 
     @BeforeEach

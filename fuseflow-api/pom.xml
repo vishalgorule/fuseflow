@@ -16,15 +16,11 @@
     <dependencies>
         <dependency>
             <groupId>io.fuseflow</groupId>
+            <artifactId>fuseflow-contracts</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>io.fuseflow</groupId>
             <artifactId>fuseflow-persistence</artifactId>
-        </dependency>
-        <dependency>
-            <groupId>io.fuseflow</groupId>
-            <artifactId>fuseflow-history</artifactId>
-        </dependency>
-        <dependency>
-            <groupId>io.fuseflow</groupId>
-            <artifactId>fuseflow-matching</artifactId>
         </dependency>
         <dependency>
             <groupId>io.fuseflow</groupId>
@@ -55,6 +51,10 @@
             <artifactId>grpc-protobuf</artifactId>
         </dependency>
         <dependency>
+            <groupId>io.grpc</groupId>
+            <artifactId>grpc-netty-shaded</artifactId>
+        </dependency>
+        <dependency>
             <groupId>com.google.protobuf</groupId>
             <artifactId>protobuf-java</artifactId>
         </dependency>
@@ -76,16 +76,22 @@
         <dependency>
             <groupId>io.grpc</groupId>
             <artifactId>grpc-inprocess</artifactId>
+            
+        </dependency>
+        <dependency>
+            <groupId>io.fuseflow</groupId>
+            <artifactId>fuseflow-history</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>io.fuseflow</groupId>
+            <artifactId>fuseflow-matching</artifactId>
             <scope>test</scope>
         </dependency>
     </dependencies>
 
     <build>
         <plugins>
-            <plugin>
-                <groupId>io.github.ascopes</groupId>
-                <artifactId>protobuf-maven-plugin</artifactId>
-            </plugin>
             <plugin>
                 <groupId>org.springframework.boot</groupId>
                 <artifactId>spring-boot-maven-plugin</artifactId>

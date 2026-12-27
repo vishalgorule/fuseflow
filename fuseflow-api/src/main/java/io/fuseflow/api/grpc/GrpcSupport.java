@@ -2,10 +2,10 @@ package io.fuseflow.api.grpc;
 
 import com.google.protobuf.ByteString;
 import com.google.protobuf.Timestamp;
-import io.fuseflow.history.error.HistoryException;
-import io.fuseflow.history.error.HistoryException.Code;
-import io.fuseflow.history.json.Json;
-import io.fuseflow.persistence.spi.model.HistoryEvent;
+import io.fuseflow.contracts.error.HistoryException;
+import io.fuseflow.contracts.error.HistoryException.Code;
+import io.fuseflow.contracts.json.Json;
+import io.fuseflow.contracts.model.HistoryEvent;
 
 import java.time.Instant;
 import java.util.LinkedHashMap;

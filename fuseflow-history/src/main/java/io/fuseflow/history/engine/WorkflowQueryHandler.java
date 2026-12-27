@@ -1,19 +1,19 @@
 package io.fuseflow.history.engine;
 
-import io.fuseflow.history.error.HistoryException;
-import io.fuseflow.history.error.HistoryException.Code;
-import io.fuseflow.history.json.Json;
-import io.fuseflow.history.matching.QueryTaskRequest;
-import io.fuseflow.history.model.QueryWorkflowResult;
-import io.fuseflow.history.model.WorkflowDescription;
-import io.fuseflow.history.model.WorkflowHistory;
+import io.fuseflow.contracts.error.HistoryException;
+import io.fuseflow.contracts.error.HistoryException.Code;
+import io.fuseflow.contracts.json.Json;
+import io.fuseflow.contracts.matching.QueryTaskRequest;
+import io.fuseflow.contracts.model.QueryWorkflowResult;
+import io.fuseflow.contracts.model.WorkflowDescription;
+import io.fuseflow.contracts.model.WorkflowHistory;
 import io.fuseflow.persistence.spi.ArchivalStore;
 import io.fuseflow.persistence.spi.model.ArchiveIndexRecord;
-import io.fuseflow.persistence.spi.model.MatchingTask;
-import io.fuseflow.persistence.spi.model.MatchingTask.MatchingTaskKind;
-import io.fuseflow.persistence.spi.model.WorkflowStatus;
+import io.fuseflow.contracts.matching.MatchingTask;
+import io.fuseflow.contracts.matching.MatchingTask.MatchingTaskKind;
+import io.fuseflow.contracts.model.WorkflowStatus;
 import io.fuseflow.persistence.spi.model.ExecutionRecord;
-import io.fuseflow.persistence.spi.model.HistoryEvent;
+import io.fuseflow.contracts.model.HistoryEvent;
 
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;

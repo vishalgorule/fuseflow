@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.fuseflow.internalworker.rebalance.RebalanceActivityImpl;
+import io.fuseflow.internalworker.runtime.BackendAdminClient;
 import io.fuseflow.persistence.spi.ExecutionStore;
 import io.fuseflow.persistence.spi.MetadataStore;
 import io.fuseflow.persistence.spi.TaskStore;
@@ -16,6 +17,7 @@ import io.fuseflow.persistence.spi.model.ShardState;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.context.annotation.Import;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -42,19 +44,22 @@ import java.util.UUID;
         properties = {
                 "spring.grpc.server.inprocess.name=fuseflow-m5-rebalance",
                 "spring.grpc.server.port=0",
-                "fuseflow.history.runtime-enabled=true",
+                "fuseflow.history.inprocess-name=fuseflow-m5-rebalance-history",
+                "fuseflow.matching.inprocess-name=fuseflow-m5-rebalance-matching",
                 "fuseflow.history.node-id=m5-rebalance-a",
                 "fuseflow.history.tick-interval=25ms",
                 "fuseflow.history.renew-interval=250ms",
-                "fuseflow.matching.runtime-enabled=true",
                 "fuseflow.matching.node-id=m5-match-a",
                 "fuseflow.matching.poll-interval=10ms",
                 "fuseflow.matching.tick-interval=50ms",
                 "fuseflow.matching.renew-interval=200ms",
                 "fuseflow.internal-worker.inprocess-name=fuseflow-m5-rebalance",
+                "fuseflow.internal-worker.inprocess-history-name=fuseflow-m5-rebalance-history",
+                "fuseflow.internal-worker.inprocess-matching-name=fuseflow-m5-rebalance-matching",
                 "fuseflow.internal-worker.runtime-enabled=false",
                 "fuseflow.internal-worker.bootstrap-enabled=false"
         })
+@Import(TestHistoryMatchingConfiguration.class)
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class M5RebalanceActivityTest {
 
@@ -66,6 +71,7 @@ class M5RebalanceActivityTest {
     @Autowired ExecutionStore executionStore;
     @Autowired TaskStore taskStore;
     @Autowired Clock clock;
+    @Autowired BackendAdminClient adminClient;
 
     @DynamicPropertySource
     static void properties(DynamicPropertyRegistry registry) {
@@ -129,8 +135,7 @@ class M5RebalanceActivityTest {
         assertEquals("m5-match-a", p0.ownerId());
         assertEquals("m5-match-a", p1.ownerId());
 
-        RebalanceActivityImpl activity =
-                new RebalanceActivityImpl(metadataStore, executionStore, taskStore, clock);
+        RebalanceActivityImpl activity = new RebalanceActivityImpl(adminClient);
         Map<String, Object> input = new LinkedHashMap<>();
         input.put("heartbeatTtlMs", 60_000L);
         input.put("maxShardReleases", 16);

@@ -1,5 +1,10 @@
 package io.fuseflow.persistence.spi.model;
 
+import io.fuseflow.contracts.model.HistoryEvent;
+
+import io.fuseflow.contracts.model.ConflictPolicy;
+import io.fuseflow.contracts.model.ReusePolicy;
+
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
@@ -29,18 +34,6 @@ public record CreateExecutionRequest(
         ExistingRunTermination terminateExisting,
         List<HistoryEvent> events,
         List<ShardTask> tasks) {
-
-    public enum ConflictPolicy {
-        FAIL,
-        USE_EXISTING,
-        TERMINATE_EXISTING
-    }
-
-    public enum ReusePolicy {
-        ALLOW_DUPLICATE,
-        ALLOW_DUPLICATE_FAILED_ONLY,
-        REJECT_DUPLICATE
-    }
 
     public static Builder builder() {
         return new Builder();

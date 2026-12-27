@@ -1,16 +1,11 @@
 package io.fuseflow.api.controller;
 
-import io.fuseflow.history.engine.HistoryEngine;
-import io.fuseflow.history.error.HistoryException;
-import io.fuseflow.history.error.HistoryException.Code;
-import io.fuseflow.api.support.NamespaceLookup;
-import io.fuseflow.history.model.PollActivityTaskRequest;
-import io.fuseflow.history.model.PollWorkflowTaskRequest;
-import io.fuseflow.history.model.PolledActivityTask;
-import io.fuseflow.history.model.PolledWorkflowTask;
-import io.fuseflow.history.model.StickyAttributes;
-import io.fuseflow.history.model.WorkflowCommand;
-import io.fuseflow.persistence.spi.model.Namespace;
+import io.fuseflow.api.service.WorkerCommands;
+import io.fuseflow.api.service.WorkerService;
+import io.fuseflow.contracts.model.PolledActivityTask;
+import io.fuseflow.contracts.model.PolledWorkflowTask;
+import io.fuseflow.contracts.model.StickyAttributes;
+import io.fuseflow.contracts.model.WorkflowCommand;
 
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -19,204 +14,192 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.UUID;
 
 /**
- * Temporary REST worker endpoints for M2. They call the same history core methods that the gRPC
- * WorkflowService poll/respond RPCs use in the next slice.
+ * Worker REST endpoints. They share the service layer with gRPC worker calls.
  */
 @RestController
 @RequestMapping("/v1/namespaces/{ns}/worker")
 public class WorkerController {
 
-    private final NamespaceLookup namespaceLookup;
-    private final HistoryEngine engine;
+    private final WorkerService workerService;
 
-    public WorkerController(NamespaceLookup namespaceLookup, HistoryEngine engine) {
-        this.namespaceLookup = namespaceLookup;
-        this.engine = engine;
+    public WorkerController(WorkerService workerService) {
+        this.workerService = workerService;
     }
 
     @PostMapping("/workflow-tasks/poll")
     public ResponseEntity<PolledWorkflowTask> pollWorkflowTask(
             @PathVariable String ns, @RequestBody PollBody body) {
-        Namespace namespace = namespaceLookup.require(ns);
-        validatePoll(body);
         Optional<PolledWorkflowTask> task =
-                engine.pollWorkflowTask(
-                        new PollWorkflowTaskRequest(
-                                namespace.namespaceId(),
-                                body.taskQueue(),
-                                body.partition(),
-                                body.identity(),
-                                body.buildId(),
-                                stickyAttributes(body.stickyAttributes()),
-                                Boolean.TRUE.equals(body.queryOnly()),
-                                Duration.ofMillis(pollTimeoutMs(body.timeoutMs()))));
+                workerService.pollWorkflowTask(ns, toPollWorkflow(body));
         return task.map(ResponseEntity::ok).orElseGet(() -> ResponseEntity.noContent().build());
     }
 
     @PostMapping("/workflow-tasks/respond")
     public Map<String, Object> respondWorkflowTask(
             @PathVariable String ns, @RequestBody RespondWorkflowBody body) {
-        namespaceLookup.require(ns);
-        if (body == null) {
-            throw new HistoryException(Code.INVALID_ARGUMENT, "Response body is required");
-        }
-        List<WorkflowCommand> commands = new ArrayList<>();
-        if (body.commands() != null) {
-            for (CommandBody command : body.commands()) {
-                if (command == null) {
-                    throw new HistoryException(Code.INVALID_ARGUMENT, "Command must not be null");
-                }
-                commands.add(WorkflowCommand.of(command.commandType(), command.attributes()));
-            }
-        }
-        engine.respondWorkflowTaskCompleted(
-                body.taskToken(),
-                commands,
-                body.identity(),
-                stickyAttributes(body.stickyAttributes()));
+        workerService.respondWorkflowTaskCompleted(
+                ns,
+                body == null
+                        ? null
+                        : new WorkerCommands.RespondWorkflow(
+                                body.taskToken(),
+                                body.identity(),
+                                commands(body.commands()),
+                                stickyAttributes(body.stickyAttributes())));
         return Map.of();
     }
 
     @PostMapping("/workflow-tasks/respond-query")
     public Map<String, Object> respondQueryTask(
             @PathVariable String ns, @RequestBody RespondQueryBody body) {
-        namespaceLookup.require(ns);
-        if (body == null) {
-            throw new HistoryException(Code.INVALID_ARGUMENT, "Response body is required");
-        }
-        engine.respondQueryTaskCompleted(body.queryId(), body.result(), body.failure());
+        workerService.respondQueryTaskCompleted(
+                ns,
+                body == null
+                        ? null
+                        : new WorkerCommands.RespondQuery(
+                                body.queryId(), body.result(), body.failure()));
         return Map.of();
     }
 
     @PostMapping("/workflow-tasks/fail")
     public Map<String, Object> failWorkflowTask(
             @PathVariable String ns, @RequestBody FailWorkflowBody body) {
-        namespaceLookup.require(ns);
-        if (body == null) {
-            throw new HistoryException(Code.INVALID_ARGUMENT, "Response body is required");
-        }
-        engine.respondWorkflowTaskFailed(
-                body.taskToken(), body.cause(), body.failure(), body.identity());
+        workerService.respondWorkflowTaskFailed(
+                ns,
+                body == null
+                        ? null
+                        : new WorkerCommands.FailWorkflow(
+                                body.taskToken(), body.cause(), body.failure(), body.identity()));
         return Map.of();
     }
 
     @PostMapping("/activity-tasks/poll")
     public ResponseEntity<PolledActivityTask> pollActivityTask(
             @PathVariable String ns, @RequestBody PollBody body) {
-        Namespace namespace = namespaceLookup.require(ns);
-        validatePoll(body);
         Optional<PolledActivityTask> task =
-                engine.pollActivityTask(
-                        new PollActivityTaskRequest(
-                                namespace.namespaceId(),
-                                body.taskQueue(),
-                                body.partition(),
-                                body.identity(),
-                                body.buildId(),
-                                Duration.ofMillis(pollTimeoutMs(body.timeoutMs()))));
+                workerService.pollActivityTask(
+                        ns,
+                        body == null
+                                ? null
+                                : new WorkerCommands.PollActivity(
+                                        body.taskQueue(),
+                                        body.identity(),
+                                        body.timeoutMs(),
+                                        body.partition(),
+                                        body.buildId()));
         return task.map(ResponseEntity::ok).orElseGet(() -> ResponseEntity.noContent().build());
     }
 
     @PostMapping("/activity-tasks/complete")
     public Map<String, Object> completeActivityTask(
             @PathVariable String ns, @RequestBody CompleteActivityBody body) {
-        namespaceLookup.require(ns);
-        if (body == null) {
-            throw new HistoryException(Code.INVALID_ARGUMENT, "Response body is required");
-        }
-        engine.respondActivityTaskCompleted(body.taskToken(), body.result());
+        workerService.respondActivityTaskCompleted(
+                ns,
+                body == null
+                        ? null
+                        : new WorkerCommands.CompleteActivity(body.taskToken(), body.result()));
         return Map.of();
     }
 
     @PostMapping("/activity-tasks/fail")
     public Map<String, Object> failActivityTask(
             @PathVariable String ns, @RequestBody FailActivityBody body) {
-        namespaceLookup.require(ns);
-        if (body == null) {
-            throw new HistoryException(Code.INVALID_ARGUMENT, "Response body is required");
-        }
-        engine.respondActivityTaskFailed(body.taskToken(), body.failure(), body.identity());
+        workerService.respondActivityTaskFailed(
+                ns,
+                body == null
+                        ? null
+                        : new WorkerCommands.FailActivity(
+                                body.taskToken(), body.failure(), body.identity()));
         return Map.of();
     }
 
     @PostMapping("/activity-tasks/cancel")
     public Map<String, Object> cancelActivityTask(
             @PathVariable String ns, @RequestBody CancelActivityBody body) {
-        namespaceLookup.require(ns);
-        if (body == null) {
-            throw new HistoryException(Code.INVALID_ARGUMENT, "Response body is required");
-        }
-        engine.respondActivityTaskCanceled(body.taskToken(), body.details(), body.identity());
+        workerService.respondActivityTaskCanceled(
+                ns,
+                body == null
+                        ? null
+                        : new WorkerCommands.CancelActivity(
+                                body.taskToken(), body.details(), body.identity()));
         return Map.of();
     }
 
     @PostMapping("/activity-tasks/heartbeat")
     public Map<String, Object> heartbeatActivityTask(
             @PathVariable String ns, @RequestBody HeartbeatBody body) {
-        namespaceLookup.require(ns);
-        if (body == null) {
-            throw new HistoryException(Code.INVALID_ARGUMENT, "Response body is required");
-        }
         boolean cancelRequested =
-                engine.recordActivityTaskHeartbeat(body.taskToken(), body.details());
+                workerService.recordActivityTaskHeartbeat(
+                        ns,
+                        body == null
+                                ? null
+                                : new WorkerCommands.Heartbeat(body.taskToken(), body.details()));
         return Map.of("cancelRequested", cancelRequested);
     }
 
     @PostMapping("/activity-tasks/complete-by-id")
     public Map<String, Object> completeActivityTaskById(
             @PathVariable String ns, @RequestBody CompleteActivityByIdBody body) {
-        Namespace namespace = namespaceLookup.require(ns);
-        if (body == null) {
-            throw new HistoryException(Code.INVALID_ARGUMENT, "Response body is required");
-        }
-        engine.respondActivityTaskCompletedById(
-                namespace.namespaceId(),
-                body.workflowId(),
-                body.runId(),
-                body.activityId(),
-                body.result());
+        workerService.respondActivityTaskCompletedById(
+                ns,
+                body == null
+                        ? null
+                        : new WorkerCommands.CompleteActivityById(
+                                body.workflowId(), body.runId(), body.activityId(), body.result()));
         return Map.of();
     }
 
     @PostMapping("/activity-tasks/fail-by-id")
     public Map<String, Object> failActivityTaskById(
             @PathVariable String ns, @RequestBody FailActivityByIdBody body) {
-        Namespace namespace = namespaceLookup.require(ns);
-        if (body == null) {
-            throw new HistoryException(Code.INVALID_ARGUMENT, "Response body is required");
-        }
-        engine.respondActivityTaskFailedById(
-                namespace.namespaceId(),
-                body.workflowId(),
-                body.runId(),
-                body.activityId(),
-                body.failure(),
-                body.identity());
+        workerService.respondActivityTaskFailedById(
+                ns,
+                body == null
+                        ? null
+                        : new WorkerCommands.FailActivityById(
+                                body.workflowId(),
+                                body.runId(),
+                                body.activityId(),
+                                body.failure(),
+                                body.identity()));
         return Map.of();
     }
 
     @PostMapping("/activity-tasks/cancel-by-id")
     public Map<String, Object> cancelActivityTaskById(
             @PathVariable String ns, @RequestBody CancelActivityByIdBody body) {
-        Namespace namespace = namespaceLookup.require(ns);
-        if (body == null) {
-            throw new HistoryException(Code.INVALID_ARGUMENT, "Response body is required");
-        }
-        engine.respondActivityTaskCanceledById(
-                namespace.namespaceId(),
-                body.workflowId(),
-                body.runId(),
-                body.activityId(),
-                body.details(),
-                body.identity());
+        workerService.respondActivityTaskCanceledById(
+                ns,
+                body == null
+                        ? null
+                        : new WorkerCommands.CancelActivityById(
+                                body.workflowId(),
+                                body.runId(),
+                                body.activityId(),
+                                body.details(),
+                                body.identity()));
         return Map.of();
+    }
+
+    private static WorkerCommands.PollWorkflow toPollWorkflow(PollBody body) {
+        if (body == null) {
+            return null;
+        }
+        return new WorkerCommands.PollWorkflow(
+                body.taskQueue(),
+                body.identity(),
+                body.timeoutMs(),
+                body.partition(),
+                body.buildId(),
+                stickyAttributes(body.stickyAttributes()),
+                body.queryOnly());
     }
 
     private static StickyAttributes stickyAttributes(StickyBody body) {
@@ -230,14 +213,18 @@ public class WorkerController {
                         : body.scheduleToStartTimeoutMs());
     }
 
-    private static void validatePoll(PollBody body) {
-        if (body == null || body.taskQueue() == null || body.taskQueue().isBlank()) {
-            throw new HistoryException(Code.INVALID_ARGUMENT, "taskQueue is required");
+    private static List<WorkflowCommand> commands(List<CommandBody> commands) {
+        List<WorkflowCommand> result = new ArrayList<>();
+        if (commands == null) {
+            return result;
         }
-    }
-
-    private static long pollTimeoutMs(Long timeoutMs) {
-        return timeoutMs == null ? 0 : Math.max(0, Math.min(timeoutMs, 20_000));
+        for (CommandBody command : commands) {
+            result.add(
+                    command == null
+                            ? null
+                            : WorkflowCommand.of(command.commandType(), command.attributes()));
+        }
+        return result;
     }
 
     public record PollBody(
@@ -300,12 +287,12 @@ public class WorkerController {
     }
 
     public record CompleteActivityByIdBody(
-            String workflowId, java.util.UUID runId, String activityId, Object result) {
+            String workflowId, UUID runId, String activityId, Object result) {
     }
 
     public record FailActivityByIdBody(
             String workflowId,
-            java.util.UUID runId,
+            UUID runId,
             String activityId,
             Object failure,
             String identity) {
@@ -313,7 +300,7 @@ public class WorkerController {
 
     public record CancelActivityByIdBody(
             String workflowId,
-            java.util.UUID runId,
+            UUID runId,
             String activityId,
             Object details,
             String identity) {

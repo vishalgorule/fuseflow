@@ -1,6 +1,6 @@
 package io.fuseflow.api.grpc;
 
-import io.fuseflow.history.error.HistoryException;
+import io.fuseflow.contracts.error.HistoryException;
 import io.fuseflow.persistence.spi.StoreException;
 
 import io.grpc.Status;

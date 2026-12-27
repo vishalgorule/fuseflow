@@ -7,8 +7,8 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.fuseflow.history.engine.HistoryEngine;
-import io.fuseflow.history.matching.MatchingStub;
-import io.fuseflow.history.json.Json;
+import io.fuseflow.contracts.matching.MatchingStub;
+import io.fuseflow.contracts.json.Json;
 import io.fuseflow.persistence.spi.ExecutionStore;
 import io.fuseflow.persistence.spi.MetadataStore;
 import io.fuseflow.persistence.spi.ShardMap;
@@ -18,6 +18,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.context.annotation.Import;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -43,6 +44,7 @@ import java.util.UUID;
  */
 @Testcontainers(disabledWithoutDocker = true)
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@Import(TestHistoryMatchingConfiguration.class)
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class M2WorkflowFlowTest {
 
@@ -77,7 +79,8 @@ class M2WorkflowFlowTest {
         registry.add("spring.datasource.password", POSTGRES::getPassword);
         registry.add("fuseflow.migrate-on-start", () -> "true");
         registry.add("fuseflow.shard-count", () -> "256");
-        registry.add("fuseflow.history.runtime-enabled", () -> "true");
+        registry.add("fuseflow.history.inprocess-name", () -> "fuseflow-m2-history");
+        registry.add("fuseflow.matching.inprocess-name", () -> "fuseflow-m2-matching");
         registry.add("fuseflow.history.node-id", () -> "m2-test-node");
         registry.add("fuseflow.history.tick-interval", () -> "50ms");
         registry.add("fuseflow.history.renew-interval", () -> "1s");
@@ -310,10 +313,10 @@ class M2WorkflowFlowTest {
     }
 
     private static final class WorkflowCommandTestHelper {
-        static io.fuseflow.history.model.WorkflowCommand complete() {
+        static io.fuseflow.contracts.model.WorkflowCommand complete() {
             Map<String, Object> attributes = new LinkedHashMap<>();
             attributes.put("result", Map.of("recovered", true));
-            return io.fuseflow.history.model.WorkflowCommand.of(
+            return io.fuseflow.contracts.model.WorkflowCommand.of(
                     "CompleteWorkflowExecution", attributes);
         }
     }

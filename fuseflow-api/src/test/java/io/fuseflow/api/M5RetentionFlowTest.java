@@ -4,7 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import io.fuseflow.history.json.Json;
+import io.fuseflow.contracts.json.Json;
 import io.fuseflow.sdk.annotation.WorkflowInterface;
 import io.fuseflow.sdk.annotation.WorkflowMethod;
 import io.fuseflow.sdk.worker.Worker;
@@ -17,6 +17,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.context.annotation.Import;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -45,17 +46,18 @@ import java.util.concurrent.TimeUnit;
         properties = {
                 "spring.grpc.server.inprocess.name=fuseflow-m5-retention",
                 "spring.grpc.server.port=0",
-                "fuseflow.history.runtime-enabled=true",
+                "fuseflow.history.inprocess-name=fuseflow-m5-retention-history",
+                "fuseflow.matching.inprocess-name=fuseflow-m5-retention-matching",
                 "fuseflow.history.node-id=m5-retention-history",
                 "fuseflow.history.tick-interval=25ms",
                 "fuseflow.history.renew-interval=250ms",
                 "fuseflow.history.retention-override=1s",
-                "fuseflow.matching.runtime-enabled=true",
                 "fuseflow.matching.node-id=m5-retention-matching",
                 "fuseflow.matching.poll-interval=10ms",
                 "fuseflow.matching.tick-interval=50ms",
                 "fuseflow.matching.renew-interval=200ms"
         })
+@Import(TestHistoryMatchingConfiguration.class)
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class M5RetentionFlowTest {
 

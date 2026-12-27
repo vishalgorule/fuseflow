@@ -7,7 +7,7 @@ import io.fuseflow.persistence.spi.model.CurrentExecution;
 import io.fuseflow.persistence.spi.model.ExecutionLoad;
 import io.fuseflow.persistence.spi.model.ExecutionUpdateRequest;
 import io.fuseflow.persistence.spi.model.ExecutionUpdateResult;
-import io.fuseflow.persistence.spi.model.HistoryEvent;
+import io.fuseflow.contracts.model.HistoryEvent;
 import io.fuseflow.persistence.spi.model.ShardLease;
 import io.fuseflow.persistence.spi.model.ShardState;
 import io.fuseflow.persistence.spi.model.ShardTask;

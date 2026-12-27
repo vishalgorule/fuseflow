@@ -1,12 +1,13 @@
 package io.fuseflow.api.schedule;
 
 import io.fuseflow.api.support.SystemNamespaces;
-import io.fuseflow.history.engine.HistoryEngine;
-import io.fuseflow.history.error.HistoryException;
-import io.fuseflow.history.error.HistoryException.Code;
-import io.fuseflow.history.json.Json;
-import io.fuseflow.history.model.StartWorkflowRequest;
-import io.fuseflow.history.model.StartWorkflowResult;
+import io.fuseflow.api.client.HistoryClient;
+import io.fuseflow.contracts.error.HistoryException;
+import io.fuseflow.contracts.error.HistoryException.Code;
+import io.fuseflow.contracts.json.Json;
+import io.fuseflow.contracts.model.StartWorkflowRequest;
+import io.fuseflow.contracts.model.StartWorkflowResult;
+import io.fuseflow.contracts.model.SignalWorkflowRequest;
 import io.fuseflow.persistence.spi.MetadataStore;
 import io.fuseflow.persistence.spi.StoreException;
 import io.fuseflow.persistence.spi.model.Namespace;
@@ -42,12 +43,13 @@ public class ScheduleManager {
     private static final int DEFAULT_DESCRIBE_RUNS = 20;
 
     private final MetadataStore metadataStore;
-    private final HistoryEngine engine;
+    private final HistoryClient historyClient;
     private final Clock clock;
 
-    public ScheduleManager(MetadataStore metadataStore, HistoryEngine engine, Clock clock) {
+    public ScheduleManager(
+            MetadataStore metadataStore, HistoryClient historyClient, Clock clock) {
         this.metadataStore = metadataStore;
-        this.engine = engine;
+        this.historyClient = historyClient;
         this.clock = clock;
     }
 
@@ -235,6 +237,11 @@ public class ScheduleManager {
     }
 
     public TriggerResult trigger(
+            String namespaceName, String scheduleId, String triggerId, String fireTime) {
+        return trigger(namespaceName, scheduleId, triggerId, parseInstant(fireTime));
+    }
+
+    public TriggerResult trigger(
             String namespaceName, String scheduleId, String triggerId, Instant fireTime) {
         Namespace namespace = requireNamespace(namespaceName);
         Schedule schedule = requireSchedule(namespace.namespaceId(), scheduleId);
@@ -262,6 +269,16 @@ public class ScheduleManager {
             return new TriggerResult(null, null, "PENDING");
         }
         return new TriggerResult(run.workflowId(), run.runId(), run.outcome());
+    }
+
+    public BackfillResult backfill(
+            String namespaceName,
+            String scheduleId,
+            String startTime,
+            String endTime,
+            Integer maxFires) {
+        return backfill(
+                namespaceName, scheduleId, parseInstant(startTime), parseInstant(endTime), maxFires);
     }
 
     public BackfillResult backfill(
@@ -353,7 +370,7 @@ public class ScheduleManager {
     private void startScheduleWorkflow(Schedule schedule) {
         StartWorkflowRequest request = workflowStartRequest(schedule);
         try {
-            engine.startWorkflow(request);
+            historyClient.startWorkflow(request);
         } catch (HistoryException e) {
             if (e.code() == Code.ALREADY_EXISTS) {
                 trySignal(schedule, command("refresh", schedule));
@@ -366,7 +383,7 @@ public class ScheduleManager {
     private void sendCommand(Schedule schedule, Map<String, Object> command) {
         for (int attempt = 0; ; attempt++) {
             try {
-                engine.signalWithStart(workflowStartRequest(schedule), "command", command);
+                historyClient.signalWithStart(workflowStartRequest(schedule), "command", command);
                 return;
             } catch (HistoryException e) {
                 if (e.code() != Code.UNAVAILABLE || attempt >= 5) {
@@ -380,8 +397,8 @@ public class ScheduleManager {
     private void trySignal(Schedule schedule, Map<String, Object> command) {
         Namespace system = SystemNamespaces.ensure(metadataStore, clock);
         try {
-            engine.signalWorkflow(
-                    new io.fuseflow.history.model.SignalWorkflowRequest(
+            historyClient.signalWorkflow(
+                    new SignalWorkflowRequest(
                             system.namespaceId(),
                             scheduleWorkflowId(schedule.scheduleId()),
                             null,
@@ -422,7 +439,7 @@ public class ScheduleManager {
         Namespace system = SystemNamespaces.ensure(metadataStore, clock);
         for (int attempt = 0; ; attempt++) {
             try {
-                engine.terminateWorkflow(
+                historyClient.terminateWorkflow(
                         system.namespaceId(),
                         scheduleWorkflowId(scheduleId),
                         null,
@@ -667,4 +684,16 @@ public class ScheduleManager {
 
     public record BackfillResult(int scheduled, int started, int skipped) {
     }
+    private static Instant parseInstant(String value) {
+        if (value == null || value.isBlank()) {
+            return null;
+        }
+        try {
+            return Instant.parse(value.trim());
+        } catch (RuntimeException e) {
+            throw new HistoryException(
+                    Code.INVALID_ARGUMENT, "Invalid timestamp: " + value);
+        }
+    }
+
 }

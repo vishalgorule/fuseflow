@@ -1,6 +1,6 @@
 package io.fuseflow.history.engine;
 
-import io.fuseflow.history.json.Json;
+import io.fuseflow.contracts.json.Json;
 import io.fuseflow.persistence.spi.model.ExecutionRecord;
 import io.fuseflow.persistence.spi.model.ShardTask;
 import io.fuseflow.persistence.spi.model.ShardTask.ShardTaskKind;
@@ -104,7 +104,7 @@ final class ClosingTasks {
         return tasks;
     }
 
-    static String statusFor(io.fuseflow.persistence.spi.model.WorkflowStatus status) {
+    static String statusFor(io.fuseflow.contracts.model.WorkflowStatus status) {
         return switch (status) {
             case COMPLETED -> EventTypes.PARENT_EVENT_COMPLETED;
             case FAILED -> EventTypes.PARENT_EVENT_FAILED;

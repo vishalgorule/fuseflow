@@ -1,7 +1,7 @@
 package io.fuseflow.history.visibility;
 
-import io.fuseflow.history.error.HistoryException;
-import io.fuseflow.history.error.HistoryException.Code;
+import io.fuseflow.contracts.error.HistoryException;
+import io.fuseflow.contracts.error.HistoryException.Code;
 import io.fuseflow.persistence.spi.model.AttributeValue;
 import io.fuseflow.persistence.spi.model.OrderBy;
 import io.fuseflow.persistence.spi.model.SearchAttribute.SearchAttributeType;
@@ -9,7 +9,7 @@ import io.fuseflow.persistence.spi.model.VisibilityQuery;
 import io.fuseflow.persistence.spi.model.VisibilityQuery.AttributeOp;
 import io.fuseflow.persistence.spi.model.VisibilityQuery.AttributePredicate;
 import io.fuseflow.persistence.spi.model.VisibilityQuery.Expr;
-import io.fuseflow.persistence.spi.model.WorkflowStatus;
+import io.fuseflow.contracts.model.WorkflowStatus;
 
 import java.time.Instant;
 import java.time.format.DateTimeParseException;

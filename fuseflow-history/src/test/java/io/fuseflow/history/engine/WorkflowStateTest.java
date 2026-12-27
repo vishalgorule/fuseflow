@@ -6,10 +6,10 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import io.fuseflow.history.json.Json;
+import io.fuseflow.contracts.json.Json;
 import io.fuseflow.persistence.spi.model.ExecutionLoad;
 import io.fuseflow.persistence.spi.model.ExecutionSnapshot;
-import io.fuseflow.persistence.spi.model.HistoryEvent;
+import io.fuseflow.contracts.model.HistoryEvent;
 
 import org.junit.jupiter.api.Test;
 

@@ -1,8 +1,8 @@
 package io.fuseflow.history.engine;
 
-import io.fuseflow.history.json.Json;
+import io.fuseflow.contracts.json.Json;
 import io.fuseflow.persistence.spi.model.ExecutionLoad;
-import io.fuseflow.persistence.spi.model.HistoryEvent;
+import io.fuseflow.contracts.model.HistoryEvent;
 
 import java.time.Instant;
 import java.util.ArrayList;

@@ -4,12 +4,12 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import io.fuseflow.history.error.HistoryException;
-import io.fuseflow.history.error.HistoryException.Code;
+import io.fuseflow.contracts.error.HistoryException;
+import io.fuseflow.contracts.error.HistoryException.Code;
 import io.fuseflow.persistence.spi.model.SearchAttribute.SearchAttributeType;
 import io.fuseflow.persistence.spi.model.VisibilityQuery;
 import io.fuseflow.persistence.spi.model.VisibilityQuery.AttributeOp;
-import io.fuseflow.persistence.spi.model.WorkflowStatus;
+import io.fuseflow.contracts.model.WorkflowStatus;
 
 import org.junit.jupiter.api.Test;
 

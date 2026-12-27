@@ -20,6 +20,7 @@
 
     <modules>
         <module>fuseflow-persistence</module>
+        <module>fuseflow-contracts</module>
         <module>fuseflow-sdk</module>
         <module>fuseflow-history</module>
         <module>fuseflow-matching</module>
@@ -40,6 +41,11 @@
             <dependency>
                 <groupId>io.fuseflow</groupId>
                 <artifactId>fuseflow-persistence</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>io.fuseflow</groupId>
+                <artifactId>fuseflow-contracts</artifactId>
                 <version>${project.version}</version>
             </dependency>
             <dependency>
@@ -124,7 +130,6 @@
                 <groupId>io.grpc</groupId>
                 <artifactId>grpc-inprocess</artifactId>
                 <version>${grpc-java.version}</version>
-                <scope>test</scope>
             </dependency>
             <dependency>
                 <groupId>io.grpc</groupId>

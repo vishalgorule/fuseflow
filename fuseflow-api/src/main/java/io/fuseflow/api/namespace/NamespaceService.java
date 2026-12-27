@@ -1,55 +1,158 @@
 package io.fuseflow.api.namespace;
 
+import io.fuseflow.api.client.HistoryClient;
+import io.fuseflow.api.client.MatchingClient;
 import io.fuseflow.api.schedule.ScheduleManager;
+import io.fuseflow.api.support.NamespaceLookup;
 import io.fuseflow.api.support.SystemNamespaces;
-import io.fuseflow.history.engine.HistoryEngine;
-import io.fuseflow.history.error.HistoryException;
-import io.fuseflow.history.error.HistoryException.Code;
+import io.fuseflow.contracts.error.HistoryException;
+import io.fuseflow.contracts.error.HistoryException.Code;
 import io.fuseflow.persistence.spi.MetadataStore;
-import io.fuseflow.persistence.spi.TaskStore;
-import io.fuseflow.persistence.spi.VisibilityStore;
 import io.fuseflow.persistence.spi.model.Namespace;
-import io.fuseflow.persistence.spi.model.OrderBy;
+import io.fuseflow.persistence.spi.model.Namespace.NamespaceStatus;
 import io.fuseflow.persistence.spi.model.Schedule;
-import io.fuseflow.persistence.spi.model.VisibilityPage;
-import io.fuseflow.persistence.spi.model.VisibilityQuery;
-import io.fuseflow.persistence.spi.model.VisibilityRecord;
-import io.fuseflow.persistence.spi.model.WorkflowStatus;
 
 import org.springframework.stereotype.Service;
 
 import java.time.Clock;
 import java.time.Instant;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import java.util.regex.Pattern;
 
 /**
- * Namespace lifecycle operations, including graceful and forced deletion with archive-before-delete
- * cleanup of all execution data.
+ * Namespace admin operations shared by REST controllers and gRPC OperatorService.
  */
 @Service
 public class NamespaceService {
 
-    private static final int PAGE_SIZE = 200;
+    private static final Pattern NAME_PATTERN =
+            Pattern.compile("[A-Za-z0-9][A-Za-z0-9_-]{0,63}");
 
     private final MetadataStore metadataStore;
-    private final VisibilityStore visibilityStore;
-    private final TaskStore taskStore;
-    private final HistoryEngine engine;
+    private final NamespaceLookup namespaceLookup;
+    private final HistoryClient historyClient;
+    private final MatchingClient matchingClient;
     private final Clock clock;
 
     public NamespaceService(
             MetadataStore metadataStore,
-            VisibilityStore visibilityStore,
-            TaskStore taskStore,
-            HistoryEngine engine,
+            NamespaceLookup namespaceLookup,
+            HistoryClient historyClient,
+            MatchingClient matchingClient,
             Clock clock) {
         this.metadataStore = metadataStore;
-        this.visibilityStore = visibilityStore;
-        this.taskStore = taskStore;
-        this.engine = engine;
+        this.namespaceLookup = namespaceLookup;
+        this.historyClient = historyClient;
+        this.matchingClient = matchingClient;
         this.clock = clock;
+    }
+
+    public Namespace create(CreateCommand command) {
+        if (command == null
+                || command.name() == null
+                || !NAME_PATTERN.matcher(command.name()).matches()) {
+            throw new HistoryException(
+                    Code.INVALID_ARGUMENT,
+                    "Namespace name must match [A-Za-z0-9][A-Za-z0-9_-]{0,63}");
+        }
+        int retentionDays =
+                command.retentionDays() == null ? 30 : command.retentionDays();
+        validateRetention(retentionDays);
+        int apiRateLimit =
+                command.apiRateLimitRps() == null ? 0 : command.apiRateLimitRps();
+        int queueRateLimit =
+                command.taskQueueRateLimitOps() == null
+                        ? 0
+                        : command.taskQueueRateLimitOps();
+        if (apiRateLimit < 0 || queueRateLimit < 0) {
+            throw new HistoryException(Code.INVALID_ARGUMENT, "Rate limits must not be negative");
+        }
+        Instant now = clock.instant();
+        Namespace namespace =
+                Namespace.builder()
+                        .namespaceId(UUID.randomUUID())
+                        .name(command.name())
+                        .status(NamespaceStatus.REGISTERED)
+                        .description(command.description())
+                        .ownerEmail(command.ownerEmail())
+                        .retentionDays(retentionDays)
+                        .apiRateLimitRps(apiRateLimit)
+                        .taskQueueRateLimitOps(queueRateLimit)
+                        .historyArchival(Boolean.TRUE.equals(command.historyArchival()))
+                        .visibilityArchival(Boolean.TRUE.equals(command.visibilityArchival()))
+                        .archivalUri(command.archivalUri())
+                        .version(0)
+                        .createdAt(now)
+                        .updatedAt(now)
+                        .build();
+        return metadataStore.createNamespace(namespace);
+    }
+
+    public List<Namespace> list() {
+        return metadataStore.listNamespaces();
+    }
+
+    public Namespace get(String namespaceName) {
+        return namespaceLookup.require(namespaceName);
+    }
+
+    public Namespace getById(UUID namespaceId) {
+        return metadataStore.getNamespace(namespaceId);
+    }
+
+    public Namespace update(String namespaceName, UpdateCommand command) {
+        Namespace existing = namespaceLookup.require(namespaceName);
+        UpdateCommand safe = command == null ? new UpdateCommand(null, null, null, null, null, null, null, null) : command;
+        int retentionDays =
+                safe.retentionDays() == null ? existing.retentionDays() : safe.retentionDays();
+        validateRetention(retentionDays);
+        int apiRateLimit =
+                safe.apiRateLimitRps() == null
+                        ? existing.apiRateLimitRps()
+                        : safe.apiRateLimitRps();
+        int queueRateLimit =
+                safe.taskQueueRateLimitOps() == null
+                        ? existing.taskQueueRateLimitOps()
+                        : safe.taskQueueRateLimitOps();
+        if (apiRateLimit < 0 || queueRateLimit < 0) {
+            throw new HistoryException(Code.INVALID_ARGUMENT, "Rate limits must not be negative");
+        }
+        Namespace.Builder builder = copyBuilder(existing, clock.instant());
+        if (safe.description() != null) {
+            builder.description(safe.description());
+        }
+        if (safe.ownerEmail() != null) {
+            builder.ownerEmail(safe.ownerEmail());
+        }
+        if (safe.retentionDays() != null) {
+            builder.retentionDays(safe.retentionDays());
+        }
+        if (safe.apiRateLimitRps() != null) {
+            builder.apiRateLimitRps(safe.apiRateLimitRps());
+        }
+        if (safe.taskQueueRateLimitOps() != null) {
+            builder.taskQueueRateLimitOps(safe.taskQueueRateLimitOps());
+        }
+        if (safe.historyArchival() != null) {
+            builder.historyArchival(safe.historyArchival());
+        }
+        if (safe.visibilityArchival() != null) {
+            builder.visibilityArchival(safe.visibilityArchival());
+        }
+        if (safe.archivalUri() != null) {
+            builder.archivalUri(safe.archivalUri());
+        }
+        return metadataStore.updateNamespace(builder.build(), existing.version());
+    }
+
+    public Namespace deprecate(String namespaceName) {
+        Namespace existing = namespaceLookup.require(namespaceName);
+        return metadataStore.updateNamespace(
+                copyBuilder(existing, clock.instant())
+                        .status(NamespaceStatus.DEPRECATED)
+                        .build(),
+                existing.version());
     }
 
     public void delete(String namespaceName, boolean force) {
@@ -62,18 +165,14 @@ public class NamespaceService {
         if (namespace == null) {
             throw new HistoryException(Code.NOT_FOUND, "Namespace not found: " + namespaceName);
         }
-        if (namespace.status() == Namespace.NamespaceStatus.DELETING && !force) {
+        if (namespace.status() == NamespaceStatus.DELETING && !force) {
             throw new HistoryException(
                     Code.FAILED_PRECONDITION,
                     "Namespace is being deleted; retry with force=true");
         }
         UUID namespaceId = namespace.namespaceId();
         if (!force) {
-            long running =
-                    visibilityStore.count(
-                            namespaceId,
-                            VisibilityQuery.builder().status(WorkflowStatus.RUNNING).build());
-            if (running > 0) {
+            if (historyClient.countOpenExecutions(namespaceId) > 0) {
                 throw new HistoryException(
                         Code.FAILED_PRECONDITION,
                         "Namespace has open executions; terminate them or use force=true");
@@ -83,9 +182,10 @@ public class NamespaceService {
                         Code.FAILED_PRECONDITION,
                         "Namespace has schedules; delete them or use force=true");
             }
-        } else if (namespace.status() != Namespace.NamespaceStatus.DELETING) {
+        } else if (namespace.status() != NamespaceStatus.DELETING) {
             Namespace deleting =
-                    copyBuilder(namespace, Namespace.NamespaceStatus.DELETING, clock.instant())
+                    copyBuilder(namespace, clock.instant())
+                            .status(NamespaceStatus.DELETING)
                             .build();
             metadataStore.updateNamespace(deleting, namespace.version());
         }
@@ -93,7 +193,7 @@ public class NamespaceService {
         Namespace system = SystemNamespaces.ensure(metadataStore, clock);
         for (Schedule schedule : metadataStore.listSchedules(namespaceId)) {
             try {
-                engine.terminateWorkflow(
+                historyClient.terminateWorkflow(
                         system.namespaceId(),
                         ScheduleManager.scheduleWorkflowId(schedule.scheduleId()),
                         null,
@@ -106,67 +206,21 @@ public class NamespaceService {
                 }
             }
         }
-
-        List<VisibilityRecord> runs = listAllRuns(namespaceId);
-        for (VisibilityRecord run : runs) {
-            if (run.status() == WorkflowStatus.RUNNING) {
-                try {
-                    engine.terminateWorkflow(
-                            namespaceId,
-                            run.workflowId(),
-                            run.runId(),
-                            "Namespace deleted: " + namespaceName,
-                            null,
-                            "fuseflow-api");
-                } catch (HistoryException e) {
-                    if (e.code() != Code.NOT_FOUND && e.code() != Code.FAILED_PRECONDITION) {
-                        throw e;
-                    }
-                }
-            }
+        try {
+            historyClient.cleanupNamespace(namespaceId, namespaceName);
+        } catch (RuntimeException e) {
+            throw new HistoryException(
+                    Code.UNAVAILABLE, "Namespace cleanup failed, retry: " + e.getMessage());
         }
-        for (VisibilityRecord run : runs) {
-            try {
-                engine.purgeRun(namespaceId, run.workflowId(), run.runId(), true);
-            } catch (HistoryException e) {
-                throw e;
-            } catch (RuntimeException e) {
-                throw new HistoryException(
-                        Code.UNAVAILABLE,
-                        "Namespace cleanup failed, retry: " + e.getMessage());
-            }
-        }
-        taskStore.deleteNamespace(namespaceId);
-        visibilityStore.deleteNamespace(namespaceId);
+        matchingClient.deleteNamespaceData(namespaceId);
         metadataStore.deleteNamespace(namespaceId);
     }
 
-    private List<VisibilityRecord> listAllRuns(UUID namespaceId) {
-        List<VisibilityRecord> runs = new ArrayList<>();
-        String token = null;
-        while (true) {
-            VisibilityPage page =
-                    visibilityStore.list(
-                            namespaceId,
-                            VisibilityQuery.all(),
-                            OrderBy.START_TIME_ASC,
-                            token,
-                            PAGE_SIZE);
-            runs.addAll(page.items());
-            token = page.nextPageToken();
-            if (token == null || token.isBlank()) {
-                break;
-            }
-        }
-        return runs;
-    }
-
-    private static Namespace.Builder copyBuilder(
-            Namespace existing, Namespace.NamespaceStatus status, Instant updatedAt) {
+    private static Namespace.Builder copyBuilder(Namespace existing, Instant updatedAt) {
         return Namespace.builder()
                 .namespaceId(existing.namespaceId())
                 .name(existing.name())
-                .status(status)
+                .status(existing.status())
                 .description(existing.description())
                 .ownerEmail(existing.ownerEmail())
                 .retentionDays(existing.retentionDays())
@@ -179,5 +233,35 @@ public class NamespaceService {
                 .version(existing.version())
                 .createdAt(existing.createdAt())
                 .updatedAt(updatedAt);
+    }
+
+    private static void validateRetention(int retentionDays) {
+        if (retentionDays < 1 || retentionDays > 365) {
+            throw new HistoryException(
+                    Code.INVALID_ARGUMENT, "retentionDays must be in range 1..365");
+        }
+    }
+
+    public record CreateCommand(
+            String name,
+            String description,
+            String ownerEmail,
+            Integer retentionDays,
+            Integer apiRateLimitRps,
+            Integer taskQueueRateLimitOps,
+            Boolean historyArchival,
+            Boolean visibilityArchival,
+            String archivalUri) {
+    }
+
+    public record UpdateCommand(
+            String description,
+            String ownerEmail,
+            Integer retentionDays,
+            Integer apiRateLimitRps,
+            Integer taskQueueRateLimitOps,
+            Boolean historyArchival,
+            Boolean visibilityArchival,
+            String archivalUri) {
     }
 }

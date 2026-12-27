@@ -1,13 +1,8 @@
 spring:
   application:
     name: fuseflow-internal-worker
-  datasource:
-    url: ${FUSEFLOW_DB_URL:jdbc:postgresql://localhost:5432/fuseflow_metadata}
-    username: ${FUSEFLOW_DB_USER:fuseflow}
-    password: ${FUSEFLOW_DB_PASSWORD:fuseflow}
 
 fuseflow:
-  migrate-on-start: ${FUSEFLOW_MIGRATE_ON_START:false}
   internal-worker:
     endpoint: ${FUSEFLOW_ENDPOINT:localhost:9090}
     identity: ${FUSEFLOW_INTERNAL_WORKER_IDENTITY:}
@@ -18,6 +13,10 @@ fuseflow:
       heartbeat-ttl-ms: ${FUSEFLOW_REBALANCE_HEARTBEAT_TTL_MS:20000}
       max-shard-releases: ${FUSEFLOW_REBALANCE_MAX_SHARD_RELEASES:16}
       max-partition-releases: ${FUSEFLOW_REBALANCE_MAX_PARTITION_RELEASES:100}
+  history:
+    endpoint: ${FUSEFLOW_HISTORY_ENDPOINT:localhost:9091}
+  matching:
+    endpoint: ${FUSEFLOW_MATCHING_ENDPOINT:localhost:9092}
 
 server:
   port: ${FUSEFLOW_INTERNAL_WORKER_PORT:8082}

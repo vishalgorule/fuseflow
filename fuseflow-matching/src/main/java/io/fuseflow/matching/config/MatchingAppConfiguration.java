@@ -42,6 +42,8 @@ public class MatchingAppConfiguration {
             MetadataStore metadataStore,
             Clock clock,
             @Value("${fuseflow.matching.node-id:matching-1}") String nodeId,
+            @Value("${fuseflow.matching.node-address:${fuseflow.matching.node-id:matching-1}}")
+                    String nodeAddress,
             @Value("${fuseflow.matching.partition-lease-ttl:20s}") Duration partitionLeaseTtl,
             @Value("${fuseflow.matching.poll-interval:50ms}") Duration pollInterval,
             @Value("${fuseflow.matching.workflow-delivery-lease:15s}") Duration workflowDeliveryLease,
@@ -55,6 +57,7 @@ public class MatchingAppConfiguration {
                 metadataStore,
                 clock,
                 nodeId,
+                nodeAddress,
                 partitionLeaseTtl,
                 pollInterval,
                 workflowDeliveryLease,

@@ -1,0 +1,30 @@
+syntax = "proto3";
+
+package io.fuseflow.internal.v1;
+
+option java_multiple_files = true;
+option java_package = "io.fuseflow.internal.v1";
+
+// Internal service-to-service contract. Payloads are JSON encoded service DTOs so each service
+// keeps its own domain model and exposes only the operations it owns.
+service HistoryService {
+  rpc Call(InternalCallRequest) returns (InternalCallResponse);
+}
+
+service MatchingService {
+  rpc Call(InternalCallRequest) returns (InternalCallResponse);
+}
+
+service InternalApiService {
+  rpc Call(InternalCallRequest) returns (InternalCallResponse);
+}
+
+message InternalCallRequest {
+  string operation = 1;
+  bytes payload = 2;
+}
+
+message InternalCallResponse {
+  bytes payload = 1;
+  bool present = 2;
+}

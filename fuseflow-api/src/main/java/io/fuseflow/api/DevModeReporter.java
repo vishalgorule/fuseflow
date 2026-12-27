@@ -8,7 +8,7 @@ import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Component;
 
 /**
- * Reports the roles that run in the local single-process dev mode.
+ * Reports startup with the dev profile, which enables automatic database migrations.
  */
 @Component
 @Profile("dev")
@@ -18,6 +18,6 @@ class DevModeReporter implements ApplicationRunner {
 
     @Override
     public void run(ApplicationArguments args) {
-        log.info("FuseFlow dev mode started: API, HISTORY, and MATCHING in one process");
+        log.info("FuseFlow API started with dev profile; history and matching run as separate services");
     }
 }

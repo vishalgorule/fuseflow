@@ -21,7 +21,7 @@ import io.fuseflow.api.v1.TerminateWorkflowExecutionRequest;
 import io.fuseflow.api.v1.UpdateNamespaceRequest;
 import io.fuseflow.api.v1.WorkflowExecution;
 import io.fuseflow.api.v1.WorkflowServiceGrpc;
-import io.fuseflow.history.json.Json;
+import io.fuseflow.contracts.json.Json;
 
 import io.grpc.ManagedChannel;
 import io.grpc.Status;
@@ -31,6 +31,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.context.annotation.Import;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -49,8 +50,10 @@ import java.util.concurrent.TimeUnit;
         properties = {
                 "spring.grpc.server.inprocess.name=fuseflow-grpc-test",
                 "spring.grpc.server.port=0",
-                "fuseflow.history.runtime-enabled=false"
+                "fuseflow.history.inprocess-name=fuseflow-grpc-test-history",
+                "fuseflow.matching.inprocess-name=fuseflow-grpc-test-matching"
         })
+@Import(TestHistoryMatchingConfiguration.class)
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class GrpcApiTest {
 
@@ -70,6 +73,7 @@ class GrpcApiTest {
         registry.add("fuseflow.migrate-on-start", () -> "true");
         registry.add("fuseflow.shard-count", () -> "256");
         registry.add("fuseflow.history.node-id", () -> "grpc-test-node");
+        registry.add("fuseflow.matching.node-id", () -> "grpc-test-matching");
     }
 
     @BeforeEach

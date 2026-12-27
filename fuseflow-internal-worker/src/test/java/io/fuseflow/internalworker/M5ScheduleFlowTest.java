@@ -10,7 +10,7 @@ import io.fuseflow.persistence.spi.MetadataStore;
 import io.fuseflow.persistence.spi.model.Namespace;
 import io.fuseflow.persistence.spi.model.Schedule;
 import io.fuseflow.persistence.spi.model.ScheduleRun;
-import io.fuseflow.persistence.spi.model.WorkflowStatus;
+import io.fuseflow.contracts.model.WorkflowStatus;
 import io.fuseflow.sdk.annotation.WorkflowInterface;
 import io.fuseflow.sdk.annotation.WorkflowMethod;
 import io.fuseflow.sdk.replay.JsonSupport;
@@ -25,6 +25,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.context.annotation.Import;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -55,19 +56,22 @@ import java.util.Map;
         properties = {
                 "spring.grpc.server.inprocess.name=fuseflow-m5-schedule",
                 "spring.grpc.server.port=0",
-                "fuseflow.history.runtime-enabled=true",
+                "fuseflow.history.inprocess-name=fuseflow-m5-schedule-history",
+                "fuseflow.matching.inprocess-name=fuseflow-m5-schedule-matching",
                 "fuseflow.history.node-id=m5-schedule-history",
                 "fuseflow.history.tick-interval=25ms",
                 "fuseflow.history.renew-interval=250ms",
-                "fuseflow.matching.runtime-enabled=true",
                 "fuseflow.matching.node-id=m5-schedule-matching",
                 "fuseflow.matching.poll-interval=10ms",
                 "fuseflow.matching.tick-interval=50ms",
                 "fuseflow.matching.renew-interval=200ms",
                 "fuseflow.internal-worker.inprocess-name=fuseflow-m5-schedule",
+                "fuseflow.internal-worker.inprocess-history-name=fuseflow-m5-schedule-history",
+                "fuseflow.internal-worker.inprocess-matching-name=fuseflow-m5-schedule-matching",
                 "fuseflow.internal-worker.identity=fuseflow-internal-worker-m5-test",
                 "fuseflow.internal-worker.rebalance.interval-ms=500"
         })
+@Import(TestHistoryMatchingConfiguration.class)
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class M5ScheduleFlowTest {
 

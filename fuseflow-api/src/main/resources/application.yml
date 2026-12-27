@@ -13,39 +13,23 @@ fuseflow:
   shard-count: ${FUSEFLOW_SHARD_COUNT:4096}
   execution:
     group-id: ${FUSEFLOW_EXECUTION_GROUP_ID:exec-1}
-  placement-refresh-interval: ${FUSEFLOW_PLACEMENT_REFRESH_INTERVAL:2s}
   migrate-on-start: ${FUSEFLOW_MIGRATE_ON_START:false}
   bootstrap-topology-on-start: ${FUSEFLOW_BOOTSTRAP_TOPOLOGY_ON_START:true}
   history:
-    node-id: ${FUSEFLOW_HISTORY_NODE_ID:dev-history-1}
-    runtime-enabled: ${FUSEFLOW_HISTORY_RUNTIME_ENABLED:true}
-    retention-override: ${FUSEFLOW_HISTORY_RETENTION_OVERRIDE:PT0S}
-    archive-alert-window: ${FUSEFLOW_HISTORY_ARCHIVE_ALERT_WINDOW:5m}
-  archival:
-    endpoint: ${FUSEFLOW_ARCHIVAL_ENDPOINT:}
-    region: ${FUSEFLOW_ARCHIVAL_REGION:us-east-1}
-    bucket: ${FUSEFLOW_ARCHIVAL_BUCKET:}
-    prefix: ${FUSEFLOW_ARCHIVAL_PREFIX:}
-    access-key: ${FUSEFLOW_ARCHIVAL_ACCESS_KEY:}
-    secret-key: ${FUSEFLOW_ARCHIVAL_SECRET_KEY:}
-    path-style: ${FUSEFLOW_ARCHIVAL_PATH_STYLE:true}
+    endpoint: ${FUSEFLOW_HISTORY_ENDPOINT:localhost:9091}
+    inprocess-name: ${FUSEFLOW_HISTORY_INPROCESS_NAME:}
+    rpc-timeout: ${FUSEFLOW_HISTORY_RPC_TIMEOUT:30s}
   matching:
-    node-id: ${FUSEFLOW_MATCHING_NODE_ID:dev-matching-1}
-    runtime-enabled: ${FUSEFLOW_MATCHING_RUNTIME_ENABLED:true}
-    partition-lease-ttl: ${FUSEFLOW_MATCHING_LEASE_TTL:20s}
-    poll-interval: ${FUSEFLOW_MATCHING_POLL_INTERVAL:50ms}
-    tick-interval: ${FUSEFLOW_MATCHING_TICK_INTERVAL:1s}
-    renew-interval: ${FUSEFLOW_MATCHING_RENEW_INTERVAL:5s}
-    poller-active-window: ${FUSEFLOW_MATCHING_POLLER_ACTIVE_WINDOW:30s}
-    alert-window: ${FUSEFLOW_MATCHING_ALERT_WINDOW:60s}
-    max-ready-backlog-per-partition: ${FUSEFLOW_MATCHING_MAX_READY_BACKLOG_PER_PARTITION:100000}
+    endpoint: ${FUSEFLOW_MATCHING_ENDPOINT:localhost:9092}
+    inprocess-name: ${FUSEFLOW_MATCHING_INPROCESS_NAME:}
+    rpc-timeout: ${FUSEFLOW_MATCHING_RPC_TIMEOUT:30s}
 
 server:
-  port: 8080
+  port: ${FUSEFLOW_API_PORT:8080}
 
 management:
   server:
-    port: 8081
+    port: ${FUSEFLOW_MANAGEMENT_PORT:8081}
   endpoints:
     web:
       base-path: /

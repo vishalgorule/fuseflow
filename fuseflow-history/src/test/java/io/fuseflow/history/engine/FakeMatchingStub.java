@@ -1,17 +1,17 @@
 package io.fuseflow.history.engine;
 
-import io.fuseflow.history.json.Json;
-import io.fuseflow.history.matching.ActivityTaskRequest;
-import io.fuseflow.history.matching.MatchingFields;
-import io.fuseflow.history.matching.MatchingStub;
-import io.fuseflow.history.matching.QueryTaskRequest;
-import io.fuseflow.history.matching.WorkflowTaskRequest;
-import io.fuseflow.history.model.PollActivityTaskRequest;
-import io.fuseflow.history.model.PollWorkflowTaskRequest;
-import io.fuseflow.history.model.StickyAttributes;
-import io.fuseflow.history.model.TaskQueueDescription;
-import io.fuseflow.persistence.spi.model.MatchingTask;
-import io.fuseflow.persistence.spi.model.MatchingTask.MatchingTaskKind;
+import io.fuseflow.contracts.json.Json;
+import io.fuseflow.contracts.matching.ActivityTaskRequest;
+import io.fuseflow.contracts.matching.MatchingFields;
+import io.fuseflow.contracts.matching.MatchingStub;
+import io.fuseflow.contracts.matching.QueryTaskRequest;
+import io.fuseflow.contracts.matching.WorkflowTaskRequest;
+import io.fuseflow.contracts.model.PollActivityTaskRequest;
+import io.fuseflow.contracts.model.PollWorkflowTaskRequest;
+import io.fuseflow.contracts.model.StickyAttributes;
+import io.fuseflow.contracts.model.TaskQueueDescription;
+import io.fuseflow.contracts.matching.MatchingTask;
+import io.fuseflow.contracts.matching.MatchingTask.MatchingTaskKind;
 
 import java.time.Duration;
 import java.time.Instant;

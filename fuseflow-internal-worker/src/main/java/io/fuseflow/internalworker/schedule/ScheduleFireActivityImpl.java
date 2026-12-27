@@ -3,8 +3,6 @@ package io.fuseflow.internalworker.schedule;
 import io.fuseflow.api.v1.DescribeWorkflowExecutionResponse;
 import io.fuseflow.api.v1.StartWorkflowExecutionResponse;
 import io.fuseflow.internalworker.runtime.InternalWorkerClient;
-import io.fuseflow.persistence.spi.MetadataStore;
-import io.fuseflow.persistence.spi.model.ScheduleRun;
 
 import io.grpc.StatusRuntimeException;
 
@@ -24,17 +22,12 @@ public final class ScheduleFireActivityImpl implements ScheduleFireActivity {
     private static final String CONFLICT_TERMINATE = "TERMINATE_EXISTING";
 
     private final InternalWorkerClient client;
-    private final MetadataStore metadataStore;
     private final Clock clock;
     private final String identity;
 
     public ScheduleFireActivityImpl(
-            InternalWorkerClient client,
-            MetadataStore metadataStore,
-            Clock clock,
-            String identity) {
+            InternalWorkerClient client, Clock clock, String identity) {
         this.client = client;
-        this.metadataStore = metadataStore;
         this.clock = clock;
         this.identity = identity;
     }
@@ -53,15 +46,19 @@ public final class ScheduleFireActivityImpl implements ScheduleFireActivity {
             throw new IllegalArgumentException("Schedule fire request is incomplete");
         }
         UUID scheduleNamespaceUuid = UUID.fromString(scheduleNamespaceId);
-        ScheduleRun existing =
-                metadataStore.getScheduleRun(scheduleNamespaceUuid, scheduleId, fireKey);
+        Map<String, Object> existing =
+                client.getScheduleRun(scheduleNamespaceUuid, scheduleId, fireKey);
         if (existing != null) {
-            Map<String, Object> result = baseResult(fireTimeMs, fireKey, existing.outcome(), targetNamespace);
-            if (existing.workflowId() != null) {
-                result.put("workflowId", existing.workflowId());
+            String existingOutcome = string(existing.get("outcome"));
+            Map<String, Object> result =
+                    baseResult(fireTimeMs, fireKey, existingOutcome, targetNamespace);
+            String existingWorkflowId = string(existing.get("workflowId"));
+            if (existingWorkflowId != null) {
+                result.put("workflowId", existingWorkflowId);
             }
-            if (existing.runId() != null) {
-                result.put("runId", existing.runId().toString());
+            String existingRunId = string(existing.get("runId"));
+            if (existingRunId != null) {
+                result.put("runId", existingRunId);
             }
             return result;
         }
@@ -281,20 +278,22 @@ public final class ScheduleFireActivityImpl implements ScheduleFireActivity {
             UUID runId,
             String outcome,
             String message) {
-        if (metadataStore.getSchedule(scheduleNamespaceId, scheduleId) == null) {
+        if (!client.scheduleExists(scheduleNamespaceId, scheduleId)) {
             return;
         }
-        metadataStore.addScheduleRun(
-                new ScheduleRun(
-                        scheduleNamespaceId,
-                        scheduleId,
-                        Instant.ofEpochMilli(fireTimeMs),
-                        fireKey,
-                        workflowId,
-                        runId,
-                        outcome,
-                        message,
-                        clock.instant()));
+        Map<String, Object> run = new LinkedHashMap<>();
+        run.put("namespaceId", scheduleNamespaceId.toString());
+        run.put("scheduleId", scheduleId);
+        run.put("fireTime", Instant.ofEpochMilli(fireTimeMs).toString());
+        run.put("fireKey", fireKey);
+        run.put("workflowId", workflowId);
+        if (runId != null) {
+            run.put("runId", runId.toString());
+        }
+        run.put("outcome", outcome);
+        run.put("message", message);
+        run.put("createdAt", clock.instant().toString());
+        client.addScheduleRun(run);
     }
 
     private Map<String, Object> baseResult(

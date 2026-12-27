@@ -1,5 +1,7 @@
 package io.fuseflow.persistence.spi.model;
 
+import io.fuseflow.contracts.model.HistoryEvent;
+
 import java.util.List;
 
 /**

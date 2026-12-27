@@ -1,8 +1,8 @@
 package io.fuseflow.api.grpc;
 
+import io.fuseflow.api.namespace.NamespaceService;
 import io.fuseflow.api.schedule.ScheduleManager;
-import io.fuseflow.history.json.Json;
-import io.fuseflow.persistence.spi.MetadataStore;
+import io.fuseflow.contracts.json.Json;
 import io.fuseflow.persistence.spi.model.Namespace;
 import io.fuseflow.persistence.spi.model.Schedule;
 import io.fuseflow.persistence.spi.model.ScheduleRun;
@@ -24,11 +24,12 @@ public class ScheduleGrpcService
         extends io.fuseflow.api.v1.ScheduleServiceGrpc.ScheduleServiceImplBase {
 
     private final ScheduleManager scheduleManager;
-    private final MetadataStore metadataStore;
+    private final NamespaceService namespaceService;
 
-    public ScheduleGrpcService(ScheduleManager scheduleManager, MetadataStore metadataStore) {
+    public ScheduleGrpcService(
+            ScheduleManager scheduleManager, NamespaceService namespaceService) {
         this.scheduleManager = scheduleManager;
-        this.metadataStore = metadataStore;
+        this.namespaceService = namespaceService;
     }
 
     @Override
@@ -383,7 +384,7 @@ public class ScheduleGrpcService
     }
 
     private String scheduleNamespaceName(Schedule schedule) {
-        Namespace namespace = metadataStore.getNamespace(schedule.namespaceId());
+        Namespace namespace = namespaceService.getById(schedule.namespaceId());
         return namespace == null ? schedule.namespaceId().toString() : namespace.name();
     }
 

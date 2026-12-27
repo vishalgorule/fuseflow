@@ -1,9 +1,9 @@
 package io.fuseflow.api.support;
 
-import io.fuseflow.history.error.HistoryException;
-import io.fuseflow.history.error.HistoryException.Code;
-import io.fuseflow.persistence.spi.model.CreateExecutionRequest.ConflictPolicy;
-import io.fuseflow.persistence.spi.model.CreateExecutionRequest.ReusePolicy;
+import io.fuseflow.contracts.error.HistoryException;
+import io.fuseflow.contracts.error.HistoryException.Code;
+import io.fuseflow.contracts.model.ConflictPolicy;
+import io.fuseflow.contracts.model.ReusePolicy;
 import io.fuseflow.persistence.spi.model.OrderBy;
 
 import java.util.UUID;

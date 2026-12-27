@@ -6,17 +6,17 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import io.fuseflow.history.error.HistoryException;
-import io.fuseflow.history.json.Json;
-import io.fuseflow.history.model.PollWorkflowTaskRequest;
-import io.fuseflow.history.model.PolledActivityTask;
-import io.fuseflow.history.model.PolledWorkflowTask;
-import io.fuseflow.history.model.StartWorkflowRequest;
-import io.fuseflow.history.model.StartWorkflowResult;
-import io.fuseflow.history.model.StickyAttributes;
-import io.fuseflow.history.model.WorkflowCommand;
-import io.fuseflow.history.model.WorkflowHistory;
-import io.fuseflow.persistence.spi.model.HistoryEvent;
+import io.fuseflow.contracts.error.HistoryException;
+import io.fuseflow.contracts.json.Json;
+import io.fuseflow.contracts.model.PollWorkflowTaskRequest;
+import io.fuseflow.contracts.model.PolledActivityTask;
+import io.fuseflow.contracts.model.PolledWorkflowTask;
+import io.fuseflow.contracts.model.StartWorkflowRequest;
+import io.fuseflow.contracts.model.StartWorkflowResult;
+import io.fuseflow.contracts.model.StickyAttributes;
+import io.fuseflow.contracts.model.WorkflowCommand;
+import io.fuseflow.contracts.model.WorkflowHistory;
+import io.fuseflow.contracts.model.HistoryEvent;
 
 import org.junit.jupiter.api.Test;
 
@@ -78,7 +78,7 @@ class HistoryM3Test {
                         .pollWorkflowTask(harness.namespaceId, QUEUE, WORKER, Duration.ZERO)
                         .isEmpty());
         assertEquals(
-                io.fuseflow.persistence.spi.model.WorkflowStatus.RUNNING,
+                io.fuseflow.contracts.model.WorkflowStatus.RUNNING,
                 harness.engine
                         .describeWorkflow(harness.namespaceId, "wf-retry", started.runId())
                         .status());
@@ -339,7 +339,7 @@ class HistoryM3Test {
         harness.engine.respondWorkflowTaskCompleted(
                 next.taskToken(), List.of(completeWorkflow()), WORKER);
         assertEquals(
-                io.fuseflow.persistence.spi.model.WorkflowStatus.COMPLETED,
+                io.fuseflow.contracts.model.WorkflowStatus.COMPLETED,
                 harness.engine
                         .describeWorkflow(harness.namespaceId, "wf-act-timeout", started.runId())
                         .status());

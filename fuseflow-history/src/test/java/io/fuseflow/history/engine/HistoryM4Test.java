@@ -4,18 +4,18 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import io.fuseflow.history.json.Json;
-import io.fuseflow.history.model.PollWorkflowTaskRequest;
-import io.fuseflow.history.model.PolledWorkflowTask;
-import io.fuseflow.history.model.QueryWorkflowResult;
-import io.fuseflow.history.model.SignalWorkflowRequest;
-import io.fuseflow.history.model.StartWorkflowRequest;
-import io.fuseflow.history.model.StartWorkflowResult;
-import io.fuseflow.history.model.WorkflowCommand;
-import io.fuseflow.history.model.WorkflowHistory;
+import io.fuseflow.contracts.json.Json;
+import io.fuseflow.contracts.model.PollWorkflowTaskRequest;
+import io.fuseflow.contracts.model.PolledWorkflowTask;
+import io.fuseflow.contracts.model.QueryWorkflowResult;
+import io.fuseflow.contracts.model.SignalWorkflowRequest;
+import io.fuseflow.contracts.model.StartWorkflowRequest;
+import io.fuseflow.contracts.model.StartWorkflowResult;
+import io.fuseflow.contracts.model.WorkflowCommand;
+import io.fuseflow.contracts.model.WorkflowHistory;
 import io.fuseflow.persistence.spi.model.ExecutionLoad;
 import io.fuseflow.persistence.spi.model.ExecutionSnapshot;
-import io.fuseflow.persistence.spi.model.HistoryEvent;
+import io.fuseflow.contracts.model.HistoryEvent;
 import io.fuseflow.persistence.spi.model.ShardTask;
 import io.fuseflow.persistence.spi.model.ShardTask.ShardTaskKind;
 

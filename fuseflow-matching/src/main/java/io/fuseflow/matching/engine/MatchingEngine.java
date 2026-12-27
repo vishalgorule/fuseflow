@@ -1,25 +1,26 @@
 package io.fuseflow.matching.engine;
 
-import io.fuseflow.history.error.HistoryException;
-import io.fuseflow.history.error.HistoryException.Code;
-import io.fuseflow.history.json.Json;
-import io.fuseflow.history.matching.ActivityTaskRequest;
-import io.fuseflow.history.matching.MatchingFields;
-import io.fuseflow.history.matching.MatchingStub;
-import io.fuseflow.history.matching.QueryTaskRequest;
-import io.fuseflow.history.matching.WorkflowTaskRequest;
-import io.fuseflow.history.model.PollActivityTaskRequest;
-import io.fuseflow.history.model.PollWorkflowTaskRequest;
-import io.fuseflow.history.model.StickyAttributes;
-import io.fuseflow.history.model.TaskQueueDescription;
+import io.fuseflow.contracts.error.HistoryException;
+import io.fuseflow.contracts.error.HistoryException.Code;
+import io.fuseflow.contracts.json.Json;
+import io.fuseflow.contracts.matching.ActivityTaskRequest;
+import io.fuseflow.contracts.matching.MatchingFields;
+import io.fuseflow.contracts.matching.MatchingStub;
+import io.fuseflow.contracts.matching.QueryTaskRequest;
+import io.fuseflow.contracts.matching.WorkflowTaskRequest;
+import io.fuseflow.contracts.model.PollActivityTaskRequest;
+import io.fuseflow.contracts.model.PollWorkflowTaskRequest;
+import io.fuseflow.contracts.model.StickyAttributes;
+import io.fuseflow.contracts.model.TaskQueueDescription;
 import io.fuseflow.persistence.spi.MetadataStore;
 import io.fuseflow.persistence.spi.StoreException;
 import io.fuseflow.persistence.spi.TaskStore;
 import io.fuseflow.persistence.spi.model.BacklogStats;
-import io.fuseflow.persistence.spi.model.MatchingTask;
-import io.fuseflow.persistence.spi.model.MatchingTask.MatchingTaskKind;
+import io.fuseflow.contracts.matching.MatchingTask;
+import io.fuseflow.contracts.matching.MatchingTask.MatchingTaskKind;
 import io.fuseflow.persistence.spi.model.Namespace;
 import io.fuseflow.persistence.spi.model.Partition;
+import io.fuseflow.persistence.spi.model.ServiceNode;
 import io.fuseflow.persistence.spi.model.TaskQueueMetadata;
 
 import java.nio.charset.StandardCharsets;
@@ -33,6 +34,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -65,6 +68,7 @@ public final class MatchingEngine implements MatchingStub {
     private final MatchingMetrics metrics;
     private final MatchingMonitor monitor;
     private final long maxReadyBacklogPerPartition;
+    private final String nodeAddress;
 
     private final Map<PartitionOwnership.Key, Instant> stickyActivity = new ConcurrentHashMap<>();
     private final Map<String, Object> waitLocks = new ConcurrentHashMap<>();
@@ -125,7 +129,36 @@ public final class MatchingEngine implements MatchingStub {
             Duration pollerActiveWindow,
             Duration alertWindow,
             long maxReadyBacklogPerPartition) {
+        this(
+                taskStore,
+                metadataStore,
+                clock,
+                nodeId,
+                nodeId,
+                partitionLeaseTtl,
+                pollInterval,
+                workflowDeliveryLease,
+                activityDeliveryLease,
+                pollerActiveWindow,
+                alertWindow,
+                maxReadyBacklogPerPartition);
+    }
+
+    public MatchingEngine(
+            TaskStore taskStore,
+            MetadataStore metadataStore,
+            Clock clock,
+            String nodeId,
+            String nodeAddress,
+            Duration partitionLeaseTtl,
+            Duration pollInterval,
+            Duration workflowDeliveryLease,
+            Duration activityDeliveryLease,
+            Duration pollerActiveWindow,
+            Duration alertWindow,
+            long maxReadyBacklogPerPartition) {
         this.taskStore = taskStore;
+        this.nodeAddress = nodeAddress == null || nodeAddress.isBlank() ? nodeId : nodeAddress;
         this.metadataStore = metadataStore;
         this.clock = clock == null ? Clock.systemUTC() : clock;
         this.partitionLeaseTtl =
@@ -593,10 +626,10 @@ public final class MatchingEngine implements MatchingStub {
     public void heartbeatNode() {
         try {
             metadataStore.upsertNode(
-                    new io.fuseflow.persistence.spi.model.ServiceNode(
+                    new ServiceNode(
                             nodeId(),
-                            io.fuseflow.persistence.spi.model.ServiceNode.NodeRole.MATCHING,
-                            nodeId(),
+                            ServiceNode.NodeRole.MATCHING,
+                            nodeAddress,
                             clock.instant(),
                             null));
         } catch (RuntimeException e) {
@@ -734,4 +767,134 @@ public final class MatchingEngine implements MatchingStub {
             throw new HistoryException(Code.INVALID_ARGUMENT, "Missing required field: " + field);
         }
     }
+    /** Lists task queue metadata for a namespace. Task queues are created lazily. */
+    public List<TaskQueueMetadata> listTaskQueues(UUID namespaceId) {
+        return metadataStore.listTaskQueues(namespaceId);
+    }
+
+    /** Returns one task queue row, or null when it has never been used. */
+    public TaskQueueMetadata getTaskQueue(UUID namespaceId, String queueName) {
+        return metadataStore.getTaskQueue(namespaceId, queueName);
+    }
+
+    public TaskQueueMetadata updateRateLimit(
+            UUID namespaceId, String queueName, Integer rateLimitOpsPerSec) {
+        if (rateLimitOpsPerSec != null && rateLimitOpsPerSec < 0) {
+            throw new HistoryException(
+                    Code.INVALID_ARGUMENT, "rateLimitOpsPerSec must not be negative");
+        }
+        Instant now = clock.instant();
+        TaskQueueMetadata existing =
+                metadataStore.getOrCreateTaskQueue(namespaceId, queueName, now);
+        return metadataStore.upsertTaskQueue(
+                copyQueue(
+                        existing,
+                        now,
+                        rateLimitOpsPerSec == null
+                                ? existing.rateLimitOpsPerSec()
+                                : rateLimitOpsPerSec,
+                        existing.versioningJson()));
+    }
+
+    public TaskQueueMetadata updateVersioningRules(
+            UUID namespaceId, String queueName, Map<String, Object> body) {
+        Instant now = clock.instant();
+        TaskQueueMetadata existing =
+                metadataStore.getOrCreateTaskQueue(namespaceId, queueName, now);
+        String versioningJson = body == null ? existing.versioningJson() : Json.write(body);
+        return metadataStore.upsertTaskQueue(
+                copyQueue(existing, now, existing.rateLimitOpsPerSec(), versioningJson));
+    }
+
+    public void deleteNamespaceData(UUID namespaceId) {
+        taskStore.deleteNamespace(namespaceId);
+        metadataStore.deleteTaskQueues(namespaceId);
+    }
+
+    /** Releases misplaced partitions up to the per-pass cap; target nodes claim lazily. */
+    public Map<String, Object> rebalancePartitions(Map<String, Object> input) {
+        Map<String, Object> safe = input == null ? Map.of() : input;
+        Instant now = clock.instant();
+        long heartbeatTtlMs = longValue(safe.get("heartbeatTtlMs"), 20_000L);
+        int maxPartitionReleases = (int) longValue(safe.get("maxPartitionReleases"), 100L);
+        List<ServiceNode> liveNodes =
+                metadataStore.listLiveNodes(now.minusMillis(Math.max(0, heartbeatTtlMs)));
+        List<String> matchingNodes = new ArrayList<>();
+        for (ServiceNode node : liveNodes) {
+            if (node.role() == ServiceNode.NodeRole.MATCHING) {
+                matchingNodes.add(node.nodeId());
+            }
+        }
+        matchingNodes.sort(Comparator.naturalOrder());
+        int releasedPartitions = 0;
+        if (!matchingNodes.isEmpty()) {
+            List<Partition> partitions = new ArrayList<>(taskStore.listAllPartitions());
+            partitions.sort(
+                    Comparator.comparing((Partition p) -> p.namespaceId().toString())
+                            .thenComparing(Partition::queueName)
+                            .thenComparing(Partition::partitionKey));
+            for (int i = 0;
+                    i < partitions.size() && releasedPartitions < maxPartitionReleases;
+                    i++) {
+                Partition partition = partitions.get(i);
+                if (partition.ownerId() == null) {
+                    continue;
+                }
+                String target = matchingNodes.get(i % matchingNodes.size());
+                if (target.equals(partition.ownerId())) {
+                    continue;
+                }
+                try {
+                    if (taskStore.releasePartition(
+                            partition.namespaceId(),
+                            partition.queueName(),
+                            partition.partitionKey(),
+                            partition.ownerId(),
+                            partition.rangeId())) {
+                        releasedPartitions++;
+                    }
+                } catch (RuntimeException e) {
+                    org.slf4j.LoggerFactory.getLogger(MatchingEngine.class)
+                            .warn(
+                                    "Failed to release partition {}/{} during rebalance",
+                                    partition.queueName(),
+                                    partition.partitionKey(),
+                                    e);
+                }
+            }
+        }
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("nowEpochMs", now.toEpochMilli());
+        result.put("releasedPartitions", releasedPartitions);
+        result.put("liveMatchingNodes", matchingNodes.size());
+        return result;
+    }
+
+    private static TaskQueueMetadata copyQueue(
+            TaskQueueMetadata existing, Instant now, Integer rateLimit, String versioningJson) {
+        return TaskQueueMetadata.builder()
+                .namespaceId(existing.namespaceId())
+                .name(existing.name())
+                .partitionCount(existing.partitionCount())
+                .rateLimitOpsPerSec(rateLimit)
+                .versioningJson(versioningJson)
+                .createdAt(existing.createdAt())
+                .lastUsedAt(now)
+                .build();
+    }
+
+    private static long longValue(Object value, long fallback) {
+        if (value == null) {
+            return fallback;
+        }
+        if (value instanceof Number number) {
+            return number.longValue();
+        }
+        try {
+            return Long.parseLong(String.valueOf(value).trim());
+        } catch (NumberFormatException e) {
+            return fallback;
+        }
+    }
+
 }

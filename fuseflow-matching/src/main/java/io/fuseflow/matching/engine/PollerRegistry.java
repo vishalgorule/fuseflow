@@ -1,6 +1,6 @@
 package io.fuseflow.matching.engine;
 
-import io.fuseflow.history.model.TaskQueueDescription.PollerInfo;
+import io.fuseflow.contracts.model.TaskQueueDescription.PollerInfo;
 
 import java.time.Duration;
 import java.time.Instant;

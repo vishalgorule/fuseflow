@@ -1,6 +1,9 @@
 spring:
   application:
     name: fuseflow-matching
+  grpc:
+    server:
+      port: ${FUSEFLOW_GRPC_PORT:9090}
   datasource:
     url: ${FUSEFLOW_DB_URL:jdbc:postgresql://localhost:5432/fuseflow_metadata}
     username: ${FUSEFLOW_DB_USER:fuseflow}
@@ -9,6 +12,7 @@ spring:
 fuseflow:
   matching:
     node-id: ${FUSEFLOW_MATCHING_NODE_ID:matching-1}
+    node-address: ${FUSEFLOW_MATCHING_NODE_ADDRESS:${FUSEFLOW_MATCHING_NODE_ID:matching-1}}
     partition-lease-ttl: ${FUSEFLOW_MATCHING_LEASE_TTL:20s}
     poll-interval: ${FUSEFLOW_MATCHING_POLL_INTERVAL:50ms}
     tick-interval: ${FUSEFLOW_MATCHING_TICK_INTERVAL:1s}
@@ -20,7 +24,7 @@ fuseflow:
     max-ready-backlog-per-partition: ${FUSEFLOW_MATCHING_MAX_READY_BACKLOG_PER_PARTITION:100000}
 
 server:
-  port: 8081
+  port: ${FUSEFLOW_MANAGEMENT_PORT:8081}
 
 management:
   endpoints:

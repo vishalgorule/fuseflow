@@ -6,12 +6,12 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import io.fuseflow.history.model.PollWorkflowTaskRequest;
-import io.fuseflow.history.model.PolledWorkflowTask;
-import io.fuseflow.history.model.StartWorkflowRequest;
-import io.fuseflow.history.model.StartWorkflowResult;
-import io.fuseflow.history.model.WorkflowCommand;
-import io.fuseflow.history.model.WorkflowHistory;
+import io.fuseflow.contracts.model.PollWorkflowTaskRequest;
+import io.fuseflow.contracts.model.PolledWorkflowTask;
+import io.fuseflow.contracts.model.StartWorkflowRequest;
+import io.fuseflow.contracts.model.StartWorkflowResult;
+import io.fuseflow.contracts.model.WorkflowCommand;
+import io.fuseflow.contracts.model.WorkflowHistory;
 import io.fuseflow.persistence.spi.ArchivalException;
 import io.fuseflow.persistence.spi.ArchivalStore;
 import io.fuseflow.persistence.spi.ShardMap;

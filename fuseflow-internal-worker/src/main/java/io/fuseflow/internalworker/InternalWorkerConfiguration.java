@@ -1,11 +1,9 @@
 package io.fuseflow.internalworker;
 
+import io.fuseflow.internalworker.runtime.BackendAdminClient;
 import io.fuseflow.internalworker.runtime.InternalWorkerClient;
 import io.fuseflow.internalworker.runtime.InternalWorkerRuntime;
 import io.fuseflow.internalworker.runtime.SystemBootstrap;
-import io.fuseflow.persistence.spi.ExecutionStore;
-import io.fuseflow.persistence.spi.MetadataStore;
-import io.fuseflow.persistence.spi.TaskStore;
 
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
@@ -19,11 +17,15 @@ import java.time.Clock;
 import java.util.UUID;
 
 /**
- * Wires the internal worker runtime, gRPC client, and system bootstrap. Store beans come from the
- * standalone configuration in the service or from the API process in integration tests.
+ * Wires the stateless internal worker runtime and its gRPC clients.
  */
 @Configuration
 public class InternalWorkerConfiguration {
+
+    @Bean("internalWorkerClock")
+    public Clock internalWorkerClock() {
+        return Clock.systemUTC();
+    }
 
     @Bean(destroyMethod = "close")
     public InternalWorkerClient internalWorkerClient(
@@ -33,6 +35,23 @@ public class InternalWorkerConfiguration {
             return InternalWorkerClient.inProcess(inprocessName.trim());
         }
         return InternalWorkerClient.connect(endpoint);
+    }
+
+    @Bean(destroyMethod = "close")
+    public BackendAdminClient backendAdminClient(
+            @Value("${fuseflow.history.endpoint:localhost:9091}") String historyEndpoint,
+            @Value("${fuseflow.matching.endpoint:localhost:9092}") String matchingEndpoint,
+            @Value("${fuseflow.internal-worker.inprocess-history-name:}") String historyInProcess,
+            @Value("${fuseflow.internal-worker.inprocess-matching-name:}")
+                    String matchingInProcess) {
+        if (historyInProcess != null
+                && !historyInProcess.isBlank()
+                && matchingInProcess != null
+                && !matchingInProcess.isBlank()) {
+            return BackendAdminClient.inProcess(
+                    historyInProcess.trim(), matchingInProcess.trim());
+        }
+        return BackendAdminClient.connect(historyEndpoint, matchingEndpoint);
     }
 
     @Bean("internalWorkerIdentity")
@@ -52,18 +71,11 @@ public class InternalWorkerConfiguration {
             matchIfMissing = true)
     public InternalWorkerRuntime internalWorkerRuntime(
             InternalWorkerClient internalWorkerClient,
-            MetadataStore metadataStore,
-            ExecutionStore executionStore,
-            TaskStore taskStore,
-            Clock clock,
+            BackendAdminClient backendAdminClient,
+            @Qualifier("internalWorkerClock") Clock clock,
             @Qualifier("internalWorkerIdentity") String identity) {
         return new InternalWorkerRuntime(
-                internalWorkerClient,
-                metadataStore,
-                executionStore,
-                taskStore,
-                clock,
-                identity);
+                internalWorkerClient, backendAdminClient, clock, identity);
     }
 
     @Bean
@@ -85,9 +97,7 @@ public class InternalWorkerConfiguration {
             havingValue = "true",
             matchIfMissing = true)
     public ApplicationRunner internalWorkerSystemBootstrap(
-            MetadataStore metadataStore,
             InternalWorkerClient internalWorkerClient,
-            Clock clock,
             @Qualifier("internalWorkerIdentity") String identity,
             @Value("${fuseflow.internal-worker.rebalance.interval-ms:30000}")
                     long rebalanceIntervalMs,
@@ -98,9 +108,7 @@ public class InternalWorkerConfiguration {
             @Value("${fuseflow.internal-worker.rebalance.max-partition-releases:100}")
                     int maxPartitionReleases) {
         return new SystemBootstrap(
-                metadataStore,
                 internalWorkerClient,
-                clock,
                 identity,
                 rebalanceIntervalMs,
                 heartbeatTtlMs,

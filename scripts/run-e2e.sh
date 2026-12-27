@@ -14,16 +14,19 @@ IDENTITY="${FUSEFLOW_WORKER_IDENTITY:-order-worker-1}"
 WORKFLOW_ID="${FUSEFLOW_WORKFLOW_ID:-order-$(date +%Y%m%d-%H%M%S)}"
 BUILD=1
 STOP_BACKEND=0
+DOCKER=0
 
 for arg in "$@"; do
     case "$arg" in
+        --docker) DOCKER=1 ;;
         --no-build) BUILD=0 ;;
         --rebuild|--build) BUILD=1 ;;
         --stop) STOP_BACKEND=1 ;;
         -h|--help)
-            echo "Usage: scripts/run-e2e.sh [--no-build] [--stop]"
+            echo "Usage: scripts/run-e2e.sh [--docker] [--no-build] [--stop]"
             echo "Starts services, runs the OrderWorkflow end to end, and stops the example worker."
-            echo "Use --stop to also stop the backend and Compose services at the end."
+            echo "Use --docker to run the services with Docker Compose instead of local processes."
+            echo "Use --stop to also stop the services and Compose containers at the end."
             exit 0
             ;;
         *)
@@ -32,6 +35,11 @@ for arg in "$@"; do
             ;;
     esac
 done
+
+if [[ "$DOCKER" == "1" ]] && ! docker info >/dev/null 2>&1; then
+    echo "Docker is not running. Start Docker, then run this script again." >&2
+    exit 1
+fi
 
 mkdir -p "$RUN_DIR"
 TMP_BODY="$(mktemp "${TMPDIR:-/tmp}/fuseflow-e2e.XXXXXX")"
@@ -113,10 +121,34 @@ wait_for_query() {
     return 1
 }
 
-if [[ "$BUILD" == "1" ]]; then
-    "$ROOT/scripts/start.sh"
+if [[ "$DOCKER" == "1" ]]; then
+    if [[ "$BUILD" == "1" ]]; then
+        echo "==> Starting Docker Compose services with image build"
+        docker compose -f "$ROOT/compose.yaml" up --build -d
+    else
+        echo "==> Starting Docker Compose services without image build"
+        docker compose -f "$ROOT/compose.yaml" up --no-build -d
+    fi
+    echo "==> Waiting for Docker API readiness"
+    API_READY=0
+    for _ in $(seq 1 120); do
+        if curl -fsS "http://localhost:8081/readyz" >/dev/null 2>&1; then
+            API_READY=1
+            break
+        fi
+        sleep 1
+    done
+    if [[ "$API_READY" != "1" ]]; then
+        echo "Docker API did not become ready. Last Compose logs:" >&2
+        docker compose -f "$ROOT/compose.yaml" logs --tail 30 >&2 || true
+        exit 1
+    fi
 else
-    "$ROOT/scripts/start.sh" --no-build
+    if [[ "$BUILD" == "1" ]]; then
+        "$ROOT/scripts/start.sh"
+    else
+        "$ROOT/scripts/start.sh" --no-build
+    fi
 fi
 
 if [[ "$BUILD" == "1" || ! -f "$WORKER_JAR" ]]; then
@@ -137,6 +169,26 @@ code="$(http_post "/v1/namespaces/$NS/search-attributes" \
 if [[ "$code" != "200" && "$code" != "201" && "$code" != "409" ]]; then
     echo "Search attribute setup failed ($code): $(cat "$TMP_BODY")" >&2
     exit 1
+fi
+
+if [[ "$DOCKER" == "1" ]]; then
+    echo "==> Waiting for history and matching through the API"
+    BACKENDS_READY=0
+    deadline=$(( $(date +%s) + 60 ))
+    while [[ $(date +%s) -lt $deadline ]]; do
+        history_code="$(http_get "/v1/namespaces/$NS/executions")"
+        matching_code="$(http_get "/v1/namespaces/$NS/task-queues")"
+        if [[ "$history_code" == "200" && "$matching_code" == "200" ]]; then
+            BACKENDS_READY=1
+            break
+        fi
+        sleep 0.5
+    done
+    if [[ "$BACKENDS_READY" != "1" ]]; then
+        echo "History or matching did not become ready. Last Compose logs:" >&2
+        docker compose -f "$ROOT/compose.yaml" logs --tail 30 >&2 || true
+        exit 1
+    fi
 fi
 
 if [[ -f "$RUN_DIR/worker.pid" ]]; then
@@ -294,10 +346,16 @@ echo "  Summary query : $SUMMARY_RESPONSE"
 echo "  History       : $EVENT_TYPES"
 echo "  Visibility    : OrderStatus = 'awaiting-approval' matched"
 echo "  API           : $BASE"
-echo "  Backend log   : $RUN_DIR/backend.log"
-if [[ "$STOP_BACKEND" == "1" ]]; then
-    echo "Backend and worker will stop now."
+if [[ "$DOCKER" == "1" ]]; then
+    echo "  Services      : Docker Compose (logs: docker compose logs api)"
 else
-    echo "Backend is still running. Stop it with: scripts/stop.sh"
+    echo "  API log       : $RUN_DIR/api.log"
+fi
+if [[ "$STOP_BACKEND" == "1" ]]; then
+    echo "Services and worker will stop now."
+elif [[ "$DOCKER" == "1" ]]; then
+    echo "Services are still running in Docker. Stop them with: docker compose down"
+else
+    echo "Services are still running. Stop them with: scripts/stop.sh"
 fi
 echo "============================================================"

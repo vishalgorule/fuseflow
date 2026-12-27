@@ -16,7 +16,10 @@ namespace lifecycle APIs. `fuseflow-internal-worker` runs system workflows in
 `fuseflow-system`: schedules and the rebalance coordinator.
 `fuseflow-sdk` provides the Java worker with partition and sticky pollers, activity
 pollers, chunked history, an LRU workflow state cache, and full workflow context APIs.
-The `dev` profile wires API, history, and matching in one process.
+`fuseflow-contracts` holds the shared protobuf definitions, DTOs, and internal service
+contracts. History, matching, API, and the internal worker run as separate processes.
+History and matching expose internal gRPC endpoints; API and the internal worker call
+them over gRPC.
 
 ## Requirements
 
@@ -35,33 +38,36 @@ npm run build
 npm test
 cd ..
 
-docker compose up --build     # Postgres 16, migration job, dev process
+docker compose up --build     # Postgres 16, migrations, history, matching, API, internal worker
 ```
 
-Check the dev process after Compose starts it:
+Check the API after Compose starts it:
 
 ```bash
 curl http://localhost:8081/healthz
 curl http://localhost:8081/readyz
-docker compose logs dev
+docker compose logs api
 ```
 
-The API listens on `http://localhost:8080`. The health endpoints are on port 8081.
+The API listens on `http://localhost:8080`. The API health endpoints are on port 8081.
+Inside Compose, history and matching listen on gRPC port 9090 and health port 8081.
 
 ## Run end to end
 
-Run the order workflow through the real backend and SDK worker:
+Run the order workflow through the real services and SDK worker:
 
 ```bash
-./scripts/run-e2e.sh          # start services, run worker and workflow, print result
-./scripts/run-e2e.sh --stop   # also stop the backend and Compose services at the end
-./scripts/stop.sh             # stop worker, backend, and Compose services
-./scripts/stop.sh --volumes   # also delete local PostgreSQL data
+./scripts/run-e2e.sh                    # start local services, run worker and workflow
+./scripts/run-e2e.sh --docker           # run services in Docker Compose
+./scripts/run-e2e.sh --docker --no-build # reuse existing Docker images
+./scripts/run-e2e.sh --stop             # also stop the services at the end
+./scripts/stop.sh                       # stop worker, services, and Compose containers
+./scripts/stop.sh --volumes             # also delete local PostgreSQL data
 ```
 
-The scripts start PostgreSQL, apply migrations, and start the `dev` backend in the
-background. Logs and PID files are in `.run/`. The end-to-end script starts the worker in
-`fuseflow-example`, then:
+The local scripts start PostgreSQL, apply migrations, and start history, matching, API, and the
+internal worker in the background. Logs and PID files are in `.run/`. The end-to-end script
+starts the worker in `fuseflow-example`, then:
 
 1. registers the `orders` namespace and the `OrderStatus` search attribute,
 2. starts `OrderWorkflow` with REST,
@@ -69,8 +75,10 @@ background. Logs and PID files are in `.run/`. The end-to-end script starts the 
 4. sends the `approve` signal,
 5. checks the `COMPLETED` status, the summary query, the history events, and visibility.
 
-Reuse the existing jars with `--no-build`. Use `scripts/start.sh` to start only the
-backend. The worker reads `FUSEFLOW_ENDPOINT` (default `localhost:9090`),
+Reuse the existing jars with `--no-build`. Use `scripts/start.sh` to start only the local
+services. With `--docker`, the API, history, matching, and internal worker run as Compose
+containers. The example worker still runs on the host and uses the API gRPC port published on
+`localhost:9090`. The worker reads `FUSEFLOW_ENDPOINT` (default `localhost:9090`),
 `FUSEFLOW_NAMESPACE`, and `FUSEFLOW_TASK_QUEUE` (both default `orders`).
 
 Stop and reset local data:
@@ -79,7 +87,7 @@ Stop and reset local data:
 docker compose down -v
 ```
 
-## Local dev process without Docker build
+## Local services without Docker build
 
 Start the database and run migrations:
 
@@ -88,13 +96,17 @@ docker compose up -d postgres
 docker compose run --rm migrate
 ```
 
-Then run the one-process dev mode on the host:
+Then start all services on the host with `./scripts/start.sh`. The script builds the jars,
+starts each service, and waits for health checks. Local ports:
 
-```bash
-./mvnw -pl fuseflow-api -am spring-boot:run -Dspring-boot.run.profiles=dev
-```
+| Service | gRPC | HTTP / health |
+|---------|------|---------------|
+| `fuseflow-api` | 9090 | REST 8080, health 8081 |
+| `fuseflow-history` | 9091 | health 8083 |
+| `fuseflow-matching` | 9092 | health 8084 |
+| `fuseflow-internal-worker` | - | health 8082 |
 
-The `dev` profile starts the API, history, and matching roles in one process. See
+The services call each other through gRPC. See
 [ADR-0001](docs/adr/0001-service-roles-api-history-matching-worker.md).
 
 ## Compose services
@@ -103,14 +115,16 @@ The `dev` profile starts the API, history, and matching roles in one process. Se
 |---------|---------------|---------|
 | `postgres` | `postgres:16` | Database `fuseflow_metadata` on port 5432 |
 | `migrate` | `flyway/flyway:11` | Applies `fuseflow-persistence/src/main/resources/db/migration`, then exits |
-| `dev` | `Dockerfile.dev` | One-process dev mode: API, history, matching |
+| `history` | `Dockerfile.history` | Owns history shards and runs workflow state machines |
+| `matching` | `Dockerfile.matching` | Owns task queue partitions and dispatch |
+| `api` | `Dockerfile.api` | REST and gRPC API for clients, workers, and dashboard |
 | `internal-worker` | `Dockerfile.internal-worker` | Runs schedule and rebalance system workflows in `fuseflow-system` |
 
 Local defaults: user `fuseflow`, password `fuseflow`. Copy `.env.example` to `.env` to
 override them. Do not commit `.env`.
 
 Schedules use the system namespace `fuseflow-system` and the `internal-worker` service.
-The dev scripts start it on port 8082 next to the backend. Archival is off by default.
+The dev scripts start it on port 8082 next to the API. Archival is off by default.
 Set `FUSEFLOW_ARCHIVAL_BUCKET` and the related `FUSEFLOW_ARCHIVAL_*` variables to use an
 S3-compatible store; namespace history and visibility archival flags then copy runs
 before retention deletes them. `FUSEFLOW_HISTORY_RETENTION_OVERRIDE` shortens retention
@@ -122,6 +136,7 @@ logged after `FUSEFLOW_HISTORY_ARCHIVE_ALERT_WINDOW`.
 | Module | Type | Purpose |
 |--------|------|---------|
 | `fuseflow-persistence` | library | Storage SPI, Postgres adapters, Flyway migrations (M1) |
+| `fuseflow-contracts` | library | Shared protobuf contracts, DTOs, and internal gRPC messages |
 | `fuseflow-history` | service | Owns history shards and workflow state machines (M2) |
 | `fuseflow-matching` | service | Owns task queue partitions and dispatch (M3) |
 | `fuseflow-api` | service | REST and gRPC API for clients, workers, and dashboard (M2) |

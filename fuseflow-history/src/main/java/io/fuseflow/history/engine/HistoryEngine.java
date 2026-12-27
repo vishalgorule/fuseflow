@@ -1,22 +1,23 @@
 package io.fuseflow.history.engine;
 
-import io.fuseflow.history.error.HistoryException;
-import io.fuseflow.history.matching.MatchingStub;
-import io.fuseflow.history.model.PollActivityTaskRequest;
-import io.fuseflow.history.model.QueryWorkflowResult;
-import io.fuseflow.history.model.SignalWorkflowRequest;
-import io.fuseflow.history.model.UpdateWorkflowRequest;
-import io.fuseflow.history.model.UpdateWorkflowResult;
-import io.fuseflow.history.model.PollWorkflowTaskRequest;
-import io.fuseflow.history.model.PolledActivityTask;
-import io.fuseflow.history.model.PolledWorkflowTask;
-import io.fuseflow.history.model.StartWorkflowRequest;
-import io.fuseflow.history.model.StickyAttributes;
-import io.fuseflow.history.model.StartWorkflowResult;
-import io.fuseflow.history.model.TaskQueueDescription;
-import io.fuseflow.history.model.WorkflowCommand;
-import io.fuseflow.history.model.WorkflowDescription;
-import io.fuseflow.history.model.WorkflowHistory;
+import io.fuseflow.contracts.error.HistoryException;
+import io.fuseflow.contracts.error.HistoryException.Code;
+import io.fuseflow.contracts.matching.MatchingStub;
+import io.fuseflow.contracts.model.PollActivityTaskRequest;
+import io.fuseflow.contracts.model.QueryWorkflowResult;
+import io.fuseflow.contracts.model.SignalWorkflowRequest;
+import io.fuseflow.contracts.model.UpdateWorkflowRequest;
+import io.fuseflow.contracts.model.UpdateWorkflowResult;
+import io.fuseflow.contracts.model.PollWorkflowTaskRequest;
+import io.fuseflow.contracts.model.PolledActivityTask;
+import io.fuseflow.contracts.model.PolledWorkflowTask;
+import io.fuseflow.contracts.model.StartWorkflowRequest;
+import io.fuseflow.contracts.model.StickyAttributes;
+import io.fuseflow.contracts.model.StartWorkflowResult;
+import io.fuseflow.contracts.model.TaskQueueDescription;
+import io.fuseflow.contracts.model.WorkflowCommand;
+import io.fuseflow.contracts.model.WorkflowDescription;
+import io.fuseflow.contracts.model.WorkflowHistory;
 import io.fuseflow.persistence.spi.ArchivalStore;
 import io.fuseflow.persistence.spi.ExecutionStore;
 import io.fuseflow.persistence.spi.MetadataStore;
@@ -24,15 +25,27 @@ import io.fuseflow.persistence.spi.NoopArchivalStore;
 import io.fuseflow.persistence.spi.ShardMap;
 import io.fuseflow.persistence.spi.VisibilityStore;
 import io.fuseflow.persistence.spi.model.ServiceNode;
+import io.fuseflow.persistence.spi.model.ShardState;
+import io.fuseflow.persistence.spi.model.OrderBy;
+import io.fuseflow.persistence.spi.model.SearchAttribute;
+import io.fuseflow.persistence.spi.model.SearchAttribute.SearchAttributeType;
+import io.fuseflow.persistence.spi.model.VisibilityPage;
+import io.fuseflow.persistence.spi.model.VisibilityQuery;
+import io.fuseflow.persistence.spi.model.VisibilityRecord;
 import io.fuseflow.persistence.spi.model.CurrentExecution;
 import io.fuseflow.persistence.spi.model.TaskQueueMetadata;
-import io.fuseflow.persistence.spi.model.WorkflowStatus;
+import io.fuseflow.contracts.model.WorkflowStatus;
+import io.fuseflow.history.visibility.VisibilityQueryParser;
 
 import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.UUID;
 
 /**
@@ -54,6 +67,7 @@ public final class HistoryEngine {
     private final UpdateWorkflowHandler updates;
     private final RetentionHandler retentionHandler;
     private final Clock clock;
+    private final String nodeAddress;
 
     public HistoryEngine(
             ExecutionStore executionStore,
@@ -90,9 +104,39 @@ public final class HistoryEngine {
             ArchivalStore archivalStore,
             Duration retentionOverride,
             Duration archiveAlertWindow) {
+        this(
+                executionStore,
+                metadataStore,
+                visibilityStore,
+                matching,
+                shardMap,
+                nodeId,
+                nodeId,
+                shardLeaseTtl,
+                clock,
+                archivalStore,
+                retentionOverride,
+                archiveAlertWindow);
+    }
+
+    public HistoryEngine(
+            ExecutionStore executionStore,
+            MetadataStore metadataStore,
+            VisibilityStore visibilityStore,
+            MatchingStub matching,
+            ShardMap shardMap,
+            String nodeId,
+            String nodeAddress,
+            Duration shardLeaseTtl,
+            Clock clock,
+            ArchivalStore archivalStore,
+            Duration retentionOverride,
+            Duration archiveAlertWindow) {
         Duration leaseTtl = shardLeaseTtl == null ? DEFAULT_SHARD_LEASE_TTL : shardLeaseTtl;
         Clock effectiveClock = clock == null ? Clock.systemUTC() : clock;
         this.clock = effectiveClock;
+        this.nodeAddress =
+                nodeAddress == null || nodeAddress.isBlank() ? nodeId : nodeAddress;
         ShardOwnership shards = new ShardOwnership(executionStore, nodeId, leaseTtl);
         this.support =
                 new HistorySupport(
@@ -379,7 +423,7 @@ public final class HistoryEngine {
                             new ServiceNode(
                                     nodeId(),
                                     ServiceNode.NodeRole.HISTORY,
-                                    nodeId(),
+                                    nodeAddress,
                                     clock.instant(),
                                     null));
         } catch (RuntimeException e) {
@@ -399,4 +443,166 @@ public final class HistoryEngine {
     public List<TaskQueueMetadata> listTaskQueues(UUID namespaceId) {
         return support.metadataStore().listTaskQueues(namespaceId);
     }
+    /**
+     * Releases misplaced shards up to the per-pass cap. Internal worker calls this through the
+     * history admin RPC; target nodes claim released shards lazily.
+     */
+    public Map<String, Object> rebalanceShards(Map<String, Object> input) {
+        Map<String, Object> safe = input == null ? Map.of() : input;
+        Instant now = clock.instant();
+        long heartbeatTtlMs = longValue(safe.get("heartbeatTtlMs"), 20_000L);
+        int maxShardReleases = (int) longValue(safe.get("maxShardReleases"), 16L);
+        List<ServiceNode> liveNodes =
+                support.metadataStore()
+                        .listLiveNodes(now.minusMillis(Math.max(0, heartbeatTtlMs)));
+        List<String> historyNodes = new ArrayList<>();
+        for (ServiceNode node : liveNodes) {
+            if (node.role() == ServiceNode.NodeRole.HISTORY) {
+                historyNodes.add(node.nodeId());
+            }
+        }
+        historyNodes.sort(Comparator.naturalOrder());
+        int releasedShards = 0;
+        if (!historyNodes.isEmpty()) {
+            List<ShardState> shards = new ArrayList<>(support.executionStore().listShardStates());
+            shards.sort(Comparator.comparingInt(ShardState::shardId));
+            for (int i = 0; i < shards.size() && releasedShards < maxShardReleases; i++) {
+                ShardState state = shards.get(i);
+                if (state.ownerId() == null) {
+                    continue;
+                }
+                String target = historyNodes.get(i % historyNodes.size());
+                if (target.equals(state.ownerId())) {
+                    continue;
+                }
+                try {
+                    if (support.executionStore()
+                            .releaseShard(state.shardId(), state.ownerId(), state.rangeId())) {
+                        releasedShards++;
+                    }
+                } catch (RuntimeException e) {
+                    org.slf4j.LoggerFactory.getLogger(HistoryEngine.class)
+                            .warn("Failed to release shard {} during rebalance", state.shardId(), e);
+                }
+            }
+        }
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("nowEpochMs", now.toEpochMilli());
+        result.put("releasedShards", releasedShards);
+        result.put("liveHistoryNodes", historyNodes.size());
+        return result;
+    }
+
+    private static long longValue(Object value, long fallback) {
+        if (value == null) {
+            return fallback;
+        }
+        if (value instanceof Number number) {
+            return number.longValue();
+        }
+        try {
+            return Long.parseLong(String.valueOf(value).trim());
+        } catch (NumberFormatException e) {
+            return fallback;
+        }
+    }
+
+    /** Number of open runs in a namespace. Used by namespace graceful delete. */
+    public long countOpenExecutions(UUID namespaceId) {
+        return support.visibilityStore()
+                .count(
+                        namespaceId,
+                        VisibilityQuery.builder().status(WorkflowStatus.RUNNING).build());
+    }
+
+    /**
+     * Terminates open runs, purges all runs, and removes visibility rows before the API deletes
+     * namespace metadata.
+     */
+    public void cleanupNamespace(UUID namespaceId, String namespaceName) {
+        List<VisibilityRecord> runs = new ArrayList<>();
+        String token = null;
+        while (true) {
+            VisibilityPage page =
+                    support.visibilityStore()
+                            .list(
+                                    namespaceId,
+                                    VisibilityQuery.all(),
+                                    OrderBy.START_TIME_ASC,
+                                    token,
+                                    200);
+            runs.addAll(page.items());
+            token = page.nextPageToken();
+            if (token == null || token.isBlank()) {
+                break;
+            }
+        }
+        for (VisibilityRecord run : runs) {
+            if (run.status() == WorkflowStatus.RUNNING) {
+                try {
+                    workflowTerminator.terminate(
+                            namespaceId,
+                            run.workflowId(),
+                            run.runId(),
+                            "Namespace deleted: " + namespaceName,
+                            null,
+                            "fuseflow-api");
+                } catch (HistoryException e) {
+                    if (e.code() != Code.NOT_FOUND && e.code() != Code.FAILED_PRECONDITION) {
+                        throw e;
+                    }
+                }
+            }
+        }
+        for (VisibilityRecord run : runs) {
+            retentionHandler.purge(namespaceId, run.workflowId(), run.runId(), true);
+        }
+        support.visibilityStore().deleteNamespace(namespaceId);
+    }
+
+    /** Lists visible executions using the raw query string from REST or gRPC. */
+    public VisibilityPage listWorkflows(
+            UUID namespaceId,
+            String query,
+            String orderBy,
+            String nextPageToken,
+            int pageSize) {
+        if (pageSize < 1 || pageSize > 1_000) {
+            throw new HistoryException(
+                    Code.INVALID_ARGUMENT, "pageSize must be in range 1..1000");
+        }
+        VisibilityQuery parsed = VisibilityQueryParser.parse(query, searchAttributeTypes());
+        return support.visibilityStore()
+                .list(namespaceId, parsed, parseOrderBy(orderBy), nextPageToken, pageSize);
+    }
+
+    /** Counts visible executions using the raw query string from REST or gRPC. */
+    public long countWorkflows(UUID namespaceId, String query) {
+        VisibilityQuery parsed = VisibilityQueryParser.parse(query, searchAttributeTypes());
+        return support.visibilityStore().count(namespaceId, parsed);
+    }
+
+    public boolean isSearchAttributeInUse(String name) {
+        return support.visibilityStore().isSearchAttributeInUse(name);
+    }
+
+    private Map<String, SearchAttributeType> searchAttributeTypes() {
+        Map<String, SearchAttributeType> types = new java.util.HashMap<>();
+        for (SearchAttribute attribute : support.metadataStore().listSearchAttributes()) {
+            types.put(attribute.name(), attribute.type());
+        }
+        return types;
+    }
+
+    private static OrderBy parseOrderBy(String value) {
+        if (value == null || value.isBlank()) {
+            return OrderBy.START_TIME_DESC;
+        }
+        try {
+            return OrderBy.valueOf(value.trim().toUpperCase());
+        } catch (IllegalArgumentException e) {
+            throw new HistoryException(Code.INVALID_ARGUMENT, "Unknown orderBy: " + value);
+        }
+    }
+
 }

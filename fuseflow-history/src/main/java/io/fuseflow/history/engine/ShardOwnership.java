@@ -1,7 +1,7 @@
 package io.fuseflow.history.engine;
 
-import io.fuseflow.history.error.HistoryException;
-import io.fuseflow.history.error.HistoryException.Code;
+import io.fuseflow.contracts.error.HistoryException;
+import io.fuseflow.contracts.error.HistoryException.Code;
 import io.fuseflow.persistence.spi.ExecutionStore;
 import io.fuseflow.persistence.spi.model.ShardLease;
 import io.fuseflow.persistence.spi.model.ShardState;

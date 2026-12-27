@@ -1,7 +1,7 @@
 package io.fuseflow.history.engine;
 
-import io.fuseflow.history.model.StartWorkflowRequest;
-import io.fuseflow.history.model.StartWorkflowResult;
+import io.fuseflow.contracts.model.StartWorkflowRequest;
+import io.fuseflow.contracts.model.StartWorkflowResult;
 import io.fuseflow.persistence.spi.ShardMap;
 
 import java.time.Duration;

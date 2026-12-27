@@ -1,4 +1,2 @@
 fuseflow:
   migrate-on-start: true
-  history:
-    runtime-enabled: true

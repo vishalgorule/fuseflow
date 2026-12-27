@@ -1,7 +1,7 @@
 package io.fuseflow.api.controller;
 
 import io.fuseflow.api.schedule.ScheduleManager;
-import io.fuseflow.history.json.Json;
+import io.fuseflow.contracts.json.Json;
 import io.fuseflow.persistence.spi.model.Schedule;
 import io.fuseflow.persistence.spi.model.ScheduleRun;
 
@@ -17,14 +17,13 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
-import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
 /**
- * Schedule REST API for a namespace.
+ * Schedule REST API for a namespace. Business logic lives in {@link ScheduleManager}.
  */
 @RestController
 @RequestMapping("/v1/namespaces/{ns}/schedules")
@@ -110,16 +109,12 @@ public class ScheduleController {
             @PathVariable String ns,
             @PathVariable String scheduleId,
             @RequestBody(required = false) TriggerBody body) {
-        Instant fireTime =
-                body != null && body.fireTime() != null
-                        ? parseInstant(body.fireTime())
-                        : null;
         ScheduleManager.TriggerResult result =
                 scheduleManager.trigger(
                         ns,
                         scheduleId,
                         body == null ? null : body.triggerId(),
-                        fireTime);
+                        body == null ? null : body.fireTime());
         Map<String, Object> response = new LinkedHashMap<>();
         response.put("workflowId", result.workflowId());
         response.put("runId", result.runId());
@@ -132,11 +127,13 @@ public class ScheduleController {
             @PathVariable String ns,
             @PathVariable String scheduleId,
             @RequestBody BackfillBody body) {
-        Instant start = body == null ? null : parseInstant(body.startTime());
-        Instant end = body == null ? null : parseInstant(body.endTime());
         ScheduleManager.BackfillResult result =
                 scheduleManager.backfill(
-                        ns, scheduleId, start, end, body == null ? null : body.maxFires());
+                        ns,
+                        scheduleId,
+                        body == null ? null : body.startTime(),
+                        body == null ? null : body.endTime(),
+                        body == null ? null : body.maxFires());
         Map<String, Object> response = new LinkedHashMap<>();
         response.put("scheduled", result.scheduled());
         response.put("started", result.started());
@@ -149,19 +146,6 @@ public class ScheduleController {
             @PathVariable String ns, @PathVariable String scheduleId) {
         scheduleManager.delete(ns, scheduleId);
         return ResponseEntity.noContent().build();
-    }
-
-    private static Instant parseInstant(String value) {
-        if (value == null || value.isBlank()) {
-            return null;
-        }
-        try {
-            return Instant.parse(value.trim());
-        } catch (RuntimeException e) {
-            throw new io.fuseflow.history.error.HistoryException(
-                    io.fuseflow.history.error.HistoryException.Code.INVALID_ARGUMENT,
-                    "Invalid timestamp: " + value);
-        }
     }
 
     static Map<String, Object> toMap(ScheduleManager.ScheduleView view) {

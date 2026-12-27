@@ -6,18 +6,18 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import io.fuseflow.history.model.PolledActivityTask;
-import io.fuseflow.history.model.PolledWorkflowTask;
-import io.fuseflow.history.model.StartWorkflowRequest;
-import io.fuseflow.history.model.StartWorkflowResult;
-import io.fuseflow.history.json.Json;
-import io.fuseflow.history.model.WorkflowCommand;
-import io.fuseflow.persistence.spi.model.CreateExecutionRequest.ConflictPolicy;
+import io.fuseflow.contracts.model.PolledActivityTask;
+import io.fuseflow.contracts.model.PolledWorkflowTask;
+import io.fuseflow.contracts.model.StartWorkflowRequest;
+import io.fuseflow.contracts.model.StartWorkflowResult;
+import io.fuseflow.contracts.json.Json;
+import io.fuseflow.contracts.model.WorkflowCommand;
+import io.fuseflow.contracts.model.ConflictPolicy;
 import io.fuseflow.persistence.spi.model.ExecutionLoad;
-import io.fuseflow.persistence.spi.model.HistoryEvent;
+import io.fuseflow.contracts.model.HistoryEvent;
 import io.fuseflow.persistence.spi.model.ShardTask;
 import io.fuseflow.persistence.spi.model.ShardTask.ShardTaskKind;
-import io.fuseflow.persistence.spi.model.WorkflowStatus;
+import io.fuseflow.contracts.model.WorkflowStatus;
 
 import org.junit.jupiter.api.Test;
 

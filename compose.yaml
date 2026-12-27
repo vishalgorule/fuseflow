@@ -32,14 +32,46 @@ services:
       postgres:
         condition: service_healthy
 
-  dev:
+  history:
     build:
       context: .
-      dockerfile: Dockerfile.dev
+      dockerfile: Dockerfile.history
     environment:
-      SPRING_PROFILES_ACTIVE: dev
-      FUSEFLOW_ENV: local
       FUSEFLOW_DB_URL: jdbc:postgresql://postgres:5432/fuseflow_metadata
+      FUSEFLOW_GRPC_PORT: "9090"
+      FUSEFLOW_MANAGEMENT_PORT: "8081"
+      FUSEFLOW_HISTORY_NODE_ID: history-1
+      FUSEFLOW_HISTORY_NODE_ADDRESS: history:9090
+      FUSEFLOW_MATCHING_ENDPOINT: matching:9090
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  matching:
+    build:
+      context: .
+      dockerfile: Dockerfile.matching
+    environment:
+      FUSEFLOW_DB_URL: jdbc:postgresql://postgres:5432/fuseflow_metadata
+      FUSEFLOW_GRPC_PORT: "9090"
+      FUSEFLOW_MANAGEMENT_PORT: "8081"
+      FUSEFLOW_MATCHING_NODE_ID: matching-1
+      FUSEFLOW_MATCHING_NODE_ADDRESS: matching:9090
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile.api
+    environment:
+      FUSEFLOW_DB_URL: jdbc:postgresql://postgres:5432/fuseflow_metadata
+      FUSEFLOW_API_PORT: "8080"
+      FUSEFLOW_MANAGEMENT_PORT: "8081"
+      FUSEFLOW_GRPC_PORT: "9090"
+      FUSEFLOW_HISTORY_ENDPOINT: history:9090
+      FUSEFLOW_MATCHING_ENDPOINT: matching:9090
     ports:
       - "8080:8080"
       - "8081:8081"
@@ -47,18 +79,27 @@ services:
     depends_on:
       migrate:
         condition: service_completed_successfully
+      history:
+        condition: service_started
+      matching:
+        condition: service_started
 
   internal-worker:
     build:
       context: .
       dockerfile: Dockerfile.internal-worker
     environment:
-      FUSEFLOW_DB_URL: jdbc:postgresql://postgres:5432/fuseflow_metadata
-      FUSEFLOW_ENDPOINT: dev:9090
+      FUSEFLOW_ENDPOINT: api:9090
+      FUSEFLOW_HISTORY_ENDPOINT: history:9090
+      FUSEFLOW_MATCHING_ENDPOINT: matching:9090
     depends_on:
       migrate:
         condition: service_completed_successfully
-      dev:
+      history:
+        condition: service_started
+      matching:
+        condition: service_started
+      api:
         condition: service_started
 
 volumes:

@@ -1,17 +1,17 @@
 package io.fuseflow.history.engine;
 
-import io.fuseflow.history.error.HistoryException;
-import io.fuseflow.history.error.HistoryException.Code;
-import io.fuseflow.history.json.Json;
-import io.fuseflow.history.model.UpdateWorkflowResult;
-import io.fuseflow.history.model.WorkflowCommand;
+import io.fuseflow.contracts.error.HistoryException;
+import io.fuseflow.contracts.error.HistoryException.Code;
+import io.fuseflow.contracts.json.Json;
+import io.fuseflow.contracts.model.UpdateWorkflowResult;
+import io.fuseflow.contracts.model.WorkflowCommand;
 import io.fuseflow.history.visibility.SearchAttributes;
 import io.fuseflow.persistence.spi.model.ExecutionRecord;
-import io.fuseflow.persistence.spi.model.HistoryEvent;
+import io.fuseflow.contracts.model.HistoryEvent;
 import io.fuseflow.persistence.spi.model.SearchAttribute;
 import io.fuseflow.persistence.spi.model.ShardTask;
 import io.fuseflow.persistence.spi.model.ShardTask.ShardTaskKind;
-import io.fuseflow.persistence.spi.model.WorkflowStatus;
+import io.fuseflow.contracts.model.WorkflowStatus;
 
 import java.time.Instant;
 import java.util.ArrayList;

@@ -1,8 +1,8 @@
 package io.fuseflow.history.engine;
 
-import io.fuseflow.history.error.HistoryException;
-import io.fuseflow.history.error.HistoryException.Code;
-import io.fuseflow.history.model.UpdateWorkflowResult;
+import io.fuseflow.contracts.error.HistoryException;
+import io.fuseflow.contracts.error.HistoryException.Code;
+import io.fuseflow.contracts.model.UpdateWorkflowResult;
 
 import java.time.Duration;
 import java.util.ArrayList;

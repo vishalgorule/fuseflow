@@ -1,18 +1,18 @@
 package io.fuseflow.history.engine;
 
-import io.fuseflow.history.error.HistoryException;
-import io.fuseflow.history.json.Json;
+import io.fuseflow.contracts.error.HistoryException;
+import io.fuseflow.contracts.json.Json;
 import io.fuseflow.history.visibility.SearchAttributes;
 import io.fuseflow.persistence.spi.model.AttributeValue;
-import io.fuseflow.history.matching.ActivityTaskRequest;
-import io.fuseflow.history.matching.WorkflowTaskRequest;
+import io.fuseflow.contracts.matching.ActivityTaskRequest;
+import io.fuseflow.contracts.matching.WorkflowTaskRequest;
 import io.fuseflow.persistence.spi.StoreException;
 import io.fuseflow.persistence.spi.model.ExecutionLoad;
 import io.fuseflow.persistence.spi.model.ExecutionRecord;
 import io.fuseflow.persistence.spi.model.ShardTask;
 import io.fuseflow.persistence.spi.model.ShardTask.ShardTaskKind;
 import io.fuseflow.persistence.spi.model.VisibilityRecord;
-import io.fuseflow.persistence.spi.model.WorkflowStatus;
+import io.fuseflow.contracts.model.WorkflowStatus;
 
 import java.util.LinkedHashMap;
 
@@ -222,7 +222,7 @@ final class ShardTaskProcessor {
         try {
             new SignalWorkflowHandler(support)
                     .signal(
-                            new io.fuseflow.history.model.SignalWorkflowRequest(
+                            new io.fuseflow.contracts.model.SignalWorkflowRequest(
                                     task.namespaceId(),
                                     Json.requiredString(payload, HistoryFields.WORKFLOW_ID),
                                     null,
@@ -231,9 +231,9 @@ final class ShardTaskProcessor {
                                     Json.string(payload, HistoryFields.REQUEST_ID),
                                     Json.string(payload, HistoryFields.IDENTITY)));
         } catch (HistoryException e) {
-            if (e.code() != io.fuseflow.history.error.HistoryException.Code.NOT_FOUND
+            if (e.code() != io.fuseflow.contracts.error.HistoryException.Code.NOT_FOUND
                     && e.code()
-                            != io.fuseflow.history.error.HistoryException.Code.FAILED_PRECONDITION) {
+                            != io.fuseflow.contracts.error.HistoryException.Code.FAILED_PRECONDITION) {
                 throw e;
             }
         }
@@ -249,7 +249,7 @@ final class ShardTaskProcessor {
                             Json.string(payload, HistoryFields.CAUSE),
                             Json.string(payload, HistoryFields.IDENTITY));
         } catch (HistoryException e) {
-            if (e.code() != io.fuseflow.history.error.HistoryException.Code.NOT_FOUND) {
+            if (e.code() != io.fuseflow.contracts.error.HistoryException.Code.NOT_FOUND) {
                 throw e;
             }
         }

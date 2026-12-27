@@ -1,8 +1,8 @@
 package io.fuseflow.persistence.spi;
 
 import io.fuseflow.persistence.spi.model.BacklogStats;
-import io.fuseflow.persistence.spi.model.MatchingTask;
-import io.fuseflow.persistence.spi.model.MatchingTask.MatchingTaskKind;
+import io.fuseflow.contracts.matching.MatchingTask;
+import io.fuseflow.contracts.matching.MatchingTask.MatchingTaskKind;
 import io.fuseflow.persistence.spi.model.Partition;
 import io.fuseflow.persistence.spi.model.PartitionLease;
 

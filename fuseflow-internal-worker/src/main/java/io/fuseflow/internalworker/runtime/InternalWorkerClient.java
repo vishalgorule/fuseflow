@@ -9,18 +9,27 @@ import io.fuseflow.api.v1.StartWorkflowExecutionResponse;
 import io.fuseflow.api.v1.TerminateWorkflowExecutionRequest;
 import io.fuseflow.api.v1.WorkflowExecution;
 import io.fuseflow.api.v1.WorkflowServiceGrpc;
+import io.fuseflow.contracts.json.Json;
+import io.fuseflow.contracts.rpc.InternalApiCalls;
+import io.fuseflow.contracts.rpc.InternalRpc;
+import io.fuseflow.internal.v1.InternalApiServiceGrpc;
+import io.fuseflow.internal.v1.InternalCallResponse;
 import io.fuseflow.sdk.replay.JsonSupport;
 
 import io.grpc.ManagedChannel;
 import io.grpc.Status;
 import io.grpc.StatusRuntimeException;
-import io.grpc.netty.shaded.io.grpc.netty.NettyChannelBuilder;
 import io.grpc.inprocess.InProcessChannelBuilder;
+import io.grpc.netty.shaded.io.grpc.netty.NettyChannelBuilder;
 
+import java.time.Instant;
+import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 
 /**
- * Blocking gRPC client used by the internal worker to drive workflows.
+ * Blocking gRPC client used by the internal worker to drive workflows and call API-internal
+ * schedule metadata operations.
  */
 public final class InternalWorkerClient implements AutoCloseable {
 
@@ -28,15 +37,16 @@ public final class InternalWorkerClient implements AutoCloseable {
 
     private final ManagedChannel channel;
     private final WorkflowServiceGrpc.WorkflowServiceBlockingStub stub;
+    private final InternalApiServiceGrpc.InternalApiServiceBlockingStub internalStub;
 
     private InternalWorkerClient(ManagedChannel channel) {
         this.channel = channel;
         this.stub = WorkflowServiceGrpc.newBlockingStub(channel);
+        this.internalStub = InternalApiServiceGrpc.newBlockingStub(channel);
     }
 
     public static InternalWorkerClient connect(String endpoint) {
-        ManagedChannel channel =
-                NettyChannelBuilder.forTarget(endpoint).usePlaintext().build();
+        ManagedChannel channel = NettyChannelBuilder.forTarget(endpoint).usePlaintext().build();
         return new InternalWorkerClient(channel);
     }
 
@@ -127,6 +137,72 @@ public final class InternalWorkerClient implements AutoCloseable {
         }
         stub.withDeadlineAfter(RPC_DEADLINE_SECONDS, TimeUnit.SECONDS)
                 .terminateWorkflowExecution(request.build());
+    }
+
+    public InternalApiCalls.NamespaceResult ensureSystemNamespace() {
+        InternalCallResponse response =
+                call("ensureSystemNamespace", null);
+        return InternalRpc.decode(response, InternalApiCalls.NamespaceResult.class);
+    }
+
+    public boolean scheduleExists(UUID namespaceId, String scheduleId) {
+        InternalCallResponse response =
+                call(
+                        "scheduleExists",
+                        new InternalApiCalls.ScheduleRef(namespaceId, scheduleId));
+        InternalApiCalls.Exists exists =
+                InternalRpc.decode(response, InternalApiCalls.Exists.class);
+        return exists != null && exists.exists();
+    }
+
+    public Map<String, Object> getScheduleRun(
+            UUID namespaceId, String scheduleId, String fireKey) {
+        InternalCallResponse response =
+                call(
+                        "getScheduleRun",
+                        new InternalApiCalls.ScheduleRunRef(namespaceId, scheduleId, fireKey));
+        InternalApiCalls.ScheduleRunPayload payload =
+                InternalRpc.decode(response, InternalApiCalls.ScheduleRunPayload.class);
+        return payload == null || payload.run() == null ? null : Json.toMap(payload.run());
+    }
+
+    public void addScheduleRun(Map<String, Object> run) {
+        call("addScheduleRun", new InternalApiCalls.ScheduleRunPayload(run));
+    }
+
+    public long syncScheduleState(
+            UUID namespaceId,
+            String scheduleId,
+            boolean paused,
+            Instant lastFireTime,
+            Instant nextFireTime) {
+        InternalCallResponse response =
+                call(
+                        "syncScheduleState",
+                        new InternalApiCalls.ScheduleStateSync(
+                                namespaceId,
+                                scheduleId,
+                                paused,
+                                lastFireTime,
+                                nextFireTime,
+                                System.currentTimeMillis()));
+        InternalApiCalls.ScheduleStateResult result =
+                InternalRpc.decode(response, InternalApiCalls.ScheduleStateResult.class);
+        return result == null ? System.currentTimeMillis() : result.nowEpochMs();
+    }
+
+    private InternalCallResponse call(String operation, Object payload) {
+        try {
+            return internalStub
+                    .withDeadlineAfter(RPC_DEADLINE_SECONDS, TimeUnit.SECONDS)
+                    .call(InternalRpc.request(operation, payload));
+        } catch (StatusRuntimeException e) {
+            if (isTransient(e) || isNotFound(e)) {
+                throw new StatusRuntimeException(
+                        Status.UNAVAILABLE.withDescription(e.getStatus().getDescription()));
+            }
+            throw e;
+        }
     }
 
     public static boolean isNotFound(StatusRuntimeException e) {

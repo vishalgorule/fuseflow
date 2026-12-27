@@ -11,7 +11,7 @@ import io.fuseflow.persistence.spi.model.VisibilityQuery.AttributeOp;
 import io.fuseflow.persistence.spi.model.VisibilityQuery.AttributePredicate;
 import io.fuseflow.persistence.spi.model.VisibilityQuery.Expr;
 import io.fuseflow.persistence.spi.model.VisibilityRecord;
-import io.fuseflow.persistence.spi.model.WorkflowStatus;
+import io.fuseflow.contracts.model.WorkflowStatus;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.transaction.support.TransactionTemplate;
 

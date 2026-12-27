@@ -1,5 +1,7 @@
 package io.fuseflow.persistence.spi.model;
 
+import io.fuseflow.contracts.model.HistoryEvent;
+
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
