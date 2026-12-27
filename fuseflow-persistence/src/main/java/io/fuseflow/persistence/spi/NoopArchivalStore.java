@@ -6,7 +6,8 @@ import java.util.Optional;
 import java.util.UUID;
 
 /**
- * No-op archival store used when archival is disabled.
+ * No-op archival store used when archival is disabled. Writes fail so retention never deletes a
+ * run that could not be archived.
  */
 public final class NoopArchivalStore implements ArchivalStore {
 
@@ -14,25 +15,26 @@ public final class NoopArchivalStore implements ArchivalStore {
     public String archiveHistory(
             UUID namespaceId,
             String namespaceName,
+            String archivalUri,
             String workflowId,
             UUID runId,
             byte[] historyJsonl) {
-        return "noop://" + namespaceName + "/" + workflowId + "/" + runId + "/history.jsonl";
+        throw new ArchivalException("Archival store is not configured");
     }
 
     @Override
     public String archiveVisibility(
             UUID namespaceId,
             String namespaceName,
+            String archivalUri,
             String workflowId,
             UUID runId,
             VisibilityRecord record) {
-        return "noop://" + namespaceName + "/" + workflowId + "/" + runId + "/visibility.json";
+        throw new ArchivalException("Archival store is not configured");
     }
 
     @Override
-    public Optional<byte[]> getArchivedHistory(
-            UUID namespaceId, String namespaceName, String workflowId, UUID runId) {
+    public Optional<byte[]> getArchivedHistory(String objectUri) {
         return Optional.empty();
     }
 }

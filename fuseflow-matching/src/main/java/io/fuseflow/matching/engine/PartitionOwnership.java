@@ -6,7 +6,6 @@ import io.fuseflow.persistence.spi.model.Partition;
 import io.fuseflow.persistence.spi.model.PartitionLease;
 
 import java.time.Duration;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -20,10 +19,15 @@ final class PartitionOwnership {
     record Key(UUID namespaceId, String queueName, String partitionKey) {
     }
 
+    private static final long IDLE_NANOS = Duration.ofSeconds(2).toNanos();
+    private static final long EXPIRE_INTERVAL_NANOS = Duration.ofMillis(500).toNanos();
+
     private final TaskStore taskStore;
     private final String ownerId;
     private final Duration leaseTtl;
     private final Map<Key, Long> owned = new ConcurrentHashMap<>();
+    private final Map<Key, Long> lastUsed = new ConcurrentHashMap<>();
+    private final Map<Key, Long> lastExpire = new ConcurrentHashMap<>();
 
     PartitionOwnership(TaskStore taskStore, String ownerId, Duration leaseTtl) {
         this.taskStore = taskStore;
@@ -35,6 +39,7 @@ final class PartitionOwnership {
         Key key = new Key(namespaceId, queueName, partitionKey);
         Long existing = owned.get(key);
         if (existing != null) {
+            lastUsed.put(key, System.nanoTime());
             return existing;
         }
         Partition claimed =
@@ -42,11 +47,13 @@ final class PartitionOwnership {
                         namespaceId, queueName, partitionKey, ownerId, leaseTtl);
         if (claimed != null) {
             owned.put(key, claimed.rangeId());
+            lastUsed.put(key, System.nanoTime());
             return claimed.rangeId();
         }
         Partition current = taskStore.getPartition(namespaceId, queueName, partitionKey);
         if (current != null && ownerId.equals(current.ownerId())) {
             owned.put(key, current.rangeId());
+            lastUsed.put(key, System.nanoTime());
             return current.rangeId();
         }
         throw new StoreException.Conflict(
@@ -58,36 +65,53 @@ final class PartitionOwnership {
 
     void drop(Key key) {
         owned.remove(key);
+        lastUsed.remove(key);
+        lastExpire.remove(key);
     }
 
     void drop(UUID namespaceId, String queueName, String partitionKey) {
-        owned.remove(new Key(namespaceId, queueName, partitionKey));
+        drop(new Key(namespaceId, queueName, partitionKey));
     }
 
     int renewAll() {
         if (owned.isEmpty()) {
             return 0;
         }
-        List<PartitionLease> leases = new ArrayList<>();
-        for (Map.Entry<Key, Long> entry : owned.entrySet()) {
+        long now = System.nanoTime();
+        int renewed = 0;
+        for (Map.Entry<Key, Long> entry : Map.copyOf(owned).entrySet()) {
             Key key = entry.getKey();
-            leases.add(
-                    new PartitionLease(
-                            key.namespaceId(), key.queueName(), key.partitionKey(), entry.getValue()));
-        }
-        int renewed = taskStore.renewPartitions(ownerId, leases, leaseTtl);
-        if (renewed < leases.size()) {
-            for (PartitionLease lease : leases) {
-                Partition current =
-                        taskStore.getPartition(
-                                lease.namespaceId(), lease.queueName(), lease.partitionKey());
-                if (current == null
-                        || !ownerId.equals(current.ownerId())
-                        || current.rangeId() != lease.rangeId()) {
-                    owned.remove(
-                            new Key(
-                                    lease.namespaceId(), lease.queueName(), lease.partitionKey()));
+            Long used = lastUsed.get(key);
+            if (used == null || now - used > IDLE_NANOS) {
+                owned.remove(key, entry.getValue());
+                lastUsed.remove(key);
+                lastExpire.remove(key);
+                try {
+                    taskStore.releasePartition(
+                            key.namespaceId(),
+                            key.queueName(),
+                            key.partitionKey(),
+                            ownerId,
+                            entry.getValue());
+                } catch (RuntimeException ignored) {
+                    // Lease expiry cleans up on the store side.
                 }
+                continue;
+            }
+            PartitionLease lease =
+                    new PartitionLease(
+                            key.namespaceId(), key.queueName(), key.partitionKey(), entry.getValue());
+            if (taskStore.renewPartitions(ownerId, List.of(lease), leaseTtl) > 0) {
+                renewed++;
+                continue;
+            }
+            Partition current =
+                    taskStore.getPartition(
+                            lease.namespaceId(), lease.queueName(), lease.partitionKey());
+            if (current == null
+                    || !ownerId.equals(current.ownerId())
+                    || current.rangeId() != lease.rangeId()) {
+                drop(key);
             }
         }
         return renewed;
@@ -95,8 +119,18 @@ final class PartitionOwnership {
 
     int expireAll(java.time.Instant now) {
         int expired = 0;
+        long nowNanos = System.nanoTime();
         for (Map.Entry<Key, Long> entry : Map.copyOf(owned).entrySet()) {
             Key key = entry.getKey();
+            Long used = lastUsed.get(key);
+            if (used == null || nowNanos - used > IDLE_NANOS) {
+                continue;
+            }
+            Long expiredAt = lastExpire.get(key);
+            if (expiredAt != null && nowNanos - expiredAt < EXPIRE_INTERVAL_NANOS) {
+                continue;
+            }
+            lastExpire.put(key, nowNanos);
             try {
                 expired +=
                         taskStore.expireDispatched(
@@ -106,7 +140,7 @@ final class PartitionOwnership {
                                 entry.getValue(),
                                 now);
             } catch (StoreException.Fenced e) {
-                owned.remove(key);
+                drop(key);
             }
         }
         return expired;
@@ -123,6 +157,8 @@ final class PartitionOwnership {
             }
         }
         owned.clear();
+        lastUsed.clear();
+        lastExpire.clear();
     }
 
     Map<Key, Long> owned() {

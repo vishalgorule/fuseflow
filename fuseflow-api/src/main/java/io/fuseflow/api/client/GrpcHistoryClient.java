@@ -73,11 +73,33 @@ public final class GrpcHistoryClient implements HistoryClient, AutoCloseable {
 
     @Override
     public WorkflowHistory getHistory(
-            UUID namespaceId, String workflowId, UUID runId, long fromEventId, int maxBytes) {
+            UUID namespaceId,
+            String workflowId,
+            UUID runId,
+            long fromEventId,
+            int maxBytes,
+            boolean waitForNewEvent) {
         return call(
                 "getHistory",
-                new HistoryCalls.GetHistory(namespaceId, workflowId, runId, fromEventId, maxBytes),
-                WorkflowHistory.class);
+                new HistoryCalls.GetHistory(
+                        namespaceId,
+                        workflowId,
+                        runId,
+                        fromEventId,
+                        maxBytes,
+                        waitForNewEvent),
+                WorkflowHistory.class,
+                waitForNewEvent
+                        ? rpcTimeout.plusSeconds(25)
+                        : rpcTimeout);
+    }
+
+    @Override
+    public void deleteWorkflow(UUID namespaceId, String workflowId, UUID runId) {
+        call(
+                "deleteWorkflow",
+                new HistoryCalls.DeleteWorkflow(namespaceId, workflowId, runId),
+                null);
     }
 
     @Override

@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.google.protobuf.ByteString;
+import io.fuseflow.api.v1.DeleteWorkflowExecutionRequest;
 import io.fuseflow.api.v1.PollActivityTaskQueueRequest;
 import io.fuseflow.api.v1.PollActivityTaskQueueResponse;
 import io.fuseflow.api.v1.PollWorkflowTaskQueueRequest;
@@ -15,6 +16,7 @@ import io.fuseflow.api.v1.RecordActivityTaskHeartbeatResponse;
 import io.fuseflow.api.v1.RespondActivityTaskCanceledRequest;
 import io.fuseflow.api.v1.RespondWorkflowTaskCompletedRequest;
 import io.fuseflow.api.v1.WorkerCommand;
+import io.fuseflow.api.v1.WorkflowExecution;
 import io.fuseflow.api.v1.WorkflowServiceGrpc;
 import io.fuseflow.contracts.json.Json;
 import io.fuseflow.persistence.spi.MetadataStore;
@@ -60,6 +62,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -780,6 +784,125 @@ class M4WorkflowFlowTest {
     }
 
     @Test
+    void deleteClosedRunOnlyViaRestAndGrpc() throws Exception {
+        String ns = newNamespace(Map.of("name", randomName("m4-delete")));
+        String openId = "delete-open";
+        startWorkflow(ns, openId, "BlockingWorkflow", "orders", Map.of());
+        Worker worker =
+                newWorker(
+                        ns,
+                        "orders",
+                        "worker-delete",
+                        BlockingWorkflowImpl.class,
+                        DoublerWorkflowImpl.class);
+        worker.start();
+        try {
+            waitForEvent(ns, openId, "TimerStarted", Duration.ofSeconds(10));
+            HttpResponse<String> openDelete =
+                    delete("/v1/namespaces/" + ns + "/executions/" + openId);
+            assertEquals(412, openDelete.statusCode(), openDelete.body());
+
+            startWorkflow(ns, "delete-rest", "DoublerWorkflow", "orders", Map.of("value", 3));
+            startWorkflow(ns, "delete-grpc", "DoublerWorkflow", "orders", Map.of("value", 4));
+            waitForStatus(ns, "delete-rest", "COMPLETED", Duration.ofSeconds(10));
+            waitForStatus(ns, "delete-grpc", "COMPLETED", Duration.ofSeconds(10));
+
+            HttpResponse<String> deletedRest =
+                    delete("/v1/namespaces/" + ns + "/executions/delete-rest");
+            assertEquals(204, deletedRest.statusCode(), deletedRest.body());
+            assertEquals(
+                    404,
+                    get("/v1/namespaces/" + ns + "/executions/delete-rest").statusCode());
+            assertEquals(
+                    404,
+                    get("/v1/namespaces/" + ns + "/executions/delete-rest/history")
+                            .statusCode());
+            assertEquals(
+                    404,
+                    delete("/v1/namespaces/" + ns + "/executions/delete-rest").statusCode());
+
+            stub.deleteWorkflowExecution(
+                    DeleteWorkflowExecutionRequest.newBuilder()
+                            .setNamespace(ns)
+                            .setExecution(
+                                    WorkflowExecution.newBuilder()
+                                            .setWorkflowId("delete-grpc")
+                                            .build())
+                            .build());
+            assertEquals(
+                    404,
+                    get("/v1/namespaces/" + ns + "/executions/delete-grpc/history")
+                            .statusCode());
+        } finally {
+            worker.shutdown();
+            post("/v1/namespaces/" + ns + "/executions/" + openId + "/terminate", Map.of("reason", "cleanup"));
+        }
+    }
+
+    @Test
+    void historyLongPollWaitsForNewEventAndReturnsImmediatelyWhenClosed() throws Exception {
+        String ns = newNamespace(Map.of("name", randomName("m4-history-poll")));
+        String workflowId = "poll-1";
+        startWorkflow(ns, workflowId, "BlockingWorkflow", "orders", Map.of());
+        Worker worker = newWorker(ns, "orders", "worker-poll", BlockingWorkflowImpl.class);
+        worker.start();
+        try {
+            waitForEvent(ns, workflowId, "TimerStarted", Duration.ofSeconds(10));
+            List<Map<String, Object>> initial = history(ns, workflowId);
+            long nextEventId =
+                    ((Number) initial.get(initial.size() - 1).get("eventId")).longValue() + 1;
+            String path =
+                    "/v1/namespaces/"
+                            + ns
+                            + "/executions/"
+                            + workflowId
+                            + "/history?fromEventId="
+                            + nextEventId
+                            + "&waitForNewEvent=true";
+            CompletableFuture<HttpResponse<String>> pending =
+                    CompletableFuture.supplyAsync(
+                            () -> {
+                                try {
+                                    return get(path);
+                                } catch (Exception e) {
+                                    throw new CompletionException(e);
+                                }
+                            });
+            Thread.sleep(300);
+            assertFalse(pending.isDone(), "long poll returned before a new event arrived");
+            HttpResponse<String> signal =
+                    post(
+                            "/v1/namespaces/" + ns + "/executions/" + workflowId + "/signal",
+                            Map.of("signalName", "go", "input", Map.of()));
+            assertEquals(200, signal.statusCode(), signal.body());
+            HttpResponse<String> response = pending.get(10, TimeUnit.SECONDS);
+            assertEquals(200, response.statusCode(), response.body());
+            List<?> polled = (List<?>) Json.readMap(response.body()).get("events");
+            assertFalse(polled.isEmpty(), response.body());
+            assertTrue(response.body().contains("WorkflowExecutionSignaled"), response.body());
+
+            waitForStatus(ns, workflowId, "COMPLETED", Duration.ofSeconds(10));
+            long started = System.nanoTime();
+            HttpResponse<String> closed =
+                    get(
+                            "/v1/namespaces/"
+                                    + ns
+                                    + "/executions/"
+                                    + workflowId
+                                    + "/history?fromEventId=9999&waitForNewEvent=true");
+            assertEquals(200, closed.statusCode(), closed.body());
+            assertTrue(
+                    ((List<?>) Json.readMap(closed.body()).get("events")).isEmpty(),
+                    closed.body());
+            assertTrue(
+                    Duration.ofNanos(System.nanoTime() - started).toMillis() < 2_000,
+                    "closed run long poll did not return immediately");
+        } finally {
+            worker.shutdown();
+        }
+    }
+
+    @Test
     void runTimeoutClosesWorkflowAsTimedOut() throws Exception {
         String ns = newNamespace(Map.of("name", randomName("m4-runtimeout")));
         String workflowId = "timeout-1";
@@ -1037,6 +1160,14 @@ class M4WorkflowFlowTest {
         HttpRequest request =
                 HttpRequest.newBuilder(URI.create("http://localhost:" + port + path))
                         .GET()
+                        .build();
+        return http.send(request, HttpResponse.BodyHandlers.ofString());
+    }
+
+    private HttpResponse<String> delete(String path) throws Exception {
+        HttpRequest request =
+                HttpRequest.newBuilder(URI.create("http://localhost:" + port + path))
+                        .DELETE()
                         .build();
         return http.send(request, HttpResponse.BodyHandlers.ofString());
     }

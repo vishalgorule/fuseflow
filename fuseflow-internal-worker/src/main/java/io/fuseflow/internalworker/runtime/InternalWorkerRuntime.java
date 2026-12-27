@@ -12,10 +12,15 @@ import java.time.Clock;
 /**
  * Builds and runs the SDK worker that hosts system workflows and their activities. The worker is
  * stateless: all state and workflow calls go through API, history, and matching gRPC services.
+ * {@link #close()} and {@link #start()} may be called repeatedly; each start builds a fresh worker.
  */
 public final class InternalWorkerRuntime implements AutoCloseable {
 
-    private final Worker worker;
+    private final InternalWorkerClient client;
+    private final BackendAdminClient adminClient;
+    private final Clock clock;
+    private final String identity;
+    private Worker worker;
     private volatile boolean started;
 
     public InternalWorkerRuntime(
@@ -23,26 +28,19 @@ public final class InternalWorkerRuntime implements AutoCloseable {
             BackendAdminClient adminClient,
             Clock clock,
             String identity) {
-        this.worker =
-                Worker.newBuilder()
-                        .channel(client.channel())
-                        .namespace("fuseflow-system")
-                        .taskQueue("fuseflow-system")
-                        .identity(identity)
-                        .addWorkflow(ScheduleWorkflowImpl.class)
-                        .addWorkflow(RebalanceCoordinatorWorkflowImpl.class)
-                        .addActivity(new ScheduleStateActivityImpl(client, clock))
-                        .addActivity(new ScheduleFireActivityImpl(client, clock, identity))
-                        .addActivity(new RebalanceActivityImpl(adminClient))
-                        .build();
+        this.client = client;
+        this.adminClient = adminClient;
+        this.clock = clock;
+        this.identity = identity;
     }
 
     public synchronized void start() {
         if (started) {
             return;
         }
-        started = true;
+        worker = buildWorker();
         worker.start();
+        started = true;
     }
 
     @Override
@@ -51,6 +49,24 @@ public final class InternalWorkerRuntime implements AutoCloseable {
             return;
         }
         started = false;
-        worker.close();
+        Worker active = worker;
+        worker = null;
+        if (active != null) {
+            active.close();
+        }
+    }
+
+    private Worker buildWorker() {
+        return Worker.newBuilder()
+                .channel(client.channel())
+                .namespace("fuseflow-system")
+                .taskQueue("fuseflow-system")
+                .identity(identity)
+                .addWorkflow(ScheduleWorkflowImpl.class)
+                .addWorkflow(RebalanceCoordinatorWorkflowImpl.class)
+                .addActivity(new ScheduleStateActivityImpl(client, clock))
+                .addActivity(new ScheduleFireActivityImpl(client, clock, identity))
+                .addActivity(new RebalanceActivityImpl(adminClient))
+                .build();
     }
 }

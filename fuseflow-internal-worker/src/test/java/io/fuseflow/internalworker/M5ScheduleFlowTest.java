@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import io.fuseflow.internalworker.runtime.InternalWorkerRuntime;
 import io.fuseflow.persistence.spi.MetadataStore;
 import io.fuseflow.persistence.spi.model.Namespace;
 import io.fuseflow.persistence.spi.model.Schedule;
@@ -65,6 +66,7 @@ import java.util.Map;
                 "fuseflow.matching.poll-interval=10ms",
                 "fuseflow.matching.tick-interval=50ms",
                 "fuseflow.matching.renew-interval=200ms",
+                "fuseflow.api.poll-timeout=1s",
                 "fuseflow.internal-worker.inprocess-name=fuseflow-m5-schedule",
                 "fuseflow.internal-worker.inprocess-history-name=fuseflow-m5-schedule-history",
                 "fuseflow.internal-worker.inprocess-matching-name=fuseflow-m5-schedule-matching",
@@ -85,6 +87,7 @@ class M5ScheduleFlowTest {
     int port;
 
     @Autowired MetadataStore metadataStore;
+    @Autowired InternalWorkerRuntime internalWorkerRuntime;
 
     private final HttpClient http = HttpClient.newHttpClient();
     private ManagedChannel channel;
@@ -136,7 +139,11 @@ class M5ScheduleFlowTest {
     public static final class SlowWorkflowImpl implements SlowWorkflow {
         @Override
         public Map<String, Object> run(Map<String, Object> input) {
-            WorkflowContext.current().awaitSignal("finish", Duration.ofSeconds(20));
+            WorkflowContext context = WorkflowContext.current();
+            context.awaitSignal("finish", Duration.ofSeconds(20));
+            if (context.isCancellationRequested()) {
+                context.cancelWorkflow(Map.of("canceled", true));
+            }
             return Map.of("done", true);
         }
     }
@@ -282,6 +289,270 @@ class M5ScheduleFlowTest {
         assertEquals(204, deletedTick.statusCode(), deletedTick.body());
         assertNull(metadataStore.getSchedule(namespace.namespaceId(), "tick"));
         assertTrue(metadataStore.listSchedules(namespace.namespaceId()).isEmpty());
+    }
+
+    @Test
+    void overlapBufferOneCancelsAndTerminatesPreviousRuns() throws Exception {
+        String ns = "m5-overlap-" + java.util.UUID.randomUUID().toString().substring(0, 8);
+        createNamespace(ns);
+        targetWorker =
+                Worker.newBuilder()
+                        .channel(channel)
+                        .namespace(ns)
+                        .taskQueue("m5-queue")
+                        .identity("m5-overlap-worker")
+                        .maxWorkflowTaskConcurrency(4)
+                        .maxActivityConcurrency(4)
+                        .activityPollers(1)
+                        .addWorkflow(QuickWorkflowImpl.class)
+                        .addWorkflow(SlowWorkflowImpl.class)
+                        .build();
+        targetWorker.start();
+        Namespace namespace = metadataStore.getNamespaceByName(ns);
+        assertNotNull(namespace);
+
+        createSchedule(ns, "buf", "SlowWorkflow", "BUFFER_ONE", null);
+        ScheduleRun bufferedFirst =
+                waitForRun(
+                        namespace.namespaceId(),
+                        "buf",
+                        run -> "STARTED".equals(run.outcome()),
+                        10);
+        Thread.sleep(1400);
+        long startedWhileOpen =
+                metadataStore.listScheduleRuns(namespace.namespaceId(), "buf", 200).stream()
+                        .filter(run -> "STARTED".equals(run.outcome()))
+                        .count();
+        assertEquals(1, startedWhileOpen, "BUFFER_ONE started a second run while first was open");
+        HttpResponse<String> finish =
+                send(
+                        "POST",
+                        "/v1/namespaces/"
+                                + ns
+                                + "/executions/"
+                                + bufferedFirst.workflowId()
+                                + "/signal",
+                        Map.of("signalName", "finish", "input", Map.of()));
+        assertEquals(200, finish.statusCode(), finish.body());
+        waitForRun(
+                namespace.namespaceId(),
+                "buf",
+                run ->
+                        "STARTED".equals(run.outcome())
+                                && !run.workflowId().equals(bufferedFirst.workflowId()),
+                10);
+        deleteSchedule(ns, "buf");
+
+        createSchedule(ns, "cancel", "SlowWorkflow", "CANCEL_OTHER", null);
+        ScheduleRun cancelFirst =
+                waitForRun(
+                        namespace.namespaceId(),
+                        "cancel",
+                        run -> "STARTED".equals(run.outcome()),
+                        10);
+        waitForRun(
+                namespace.namespaceId(),
+                "cancel",
+                run ->
+                        "STARTED".equals(run.outcome())
+                                && !run.workflowId().equals(cancelFirst.workflowId()),
+                10);
+        waitForWorkflowStatus(ns, cancelFirst.workflowId(), "CANCELED", 10);
+        deleteSchedule(ns, "cancel");
+
+        createSchedule(ns, "term", "SlowWorkflow", "TERMINATE_OTHER", null);
+        ScheduleRun terminateFirst =
+                waitForRun(
+                        namespace.namespaceId(),
+                        "term",
+                        run -> "STARTED".equals(run.outcome()),
+                        10);
+        waitForRun(
+                namespace.namespaceId(),
+                "term",
+                run ->
+                        "STARTED".equals(run.outcome())
+                                && !run.workflowId().equals(terminateFirst.workflowId()),
+                10);
+        waitForWorkflowStatus(ns, terminateFirst.workflowId(), "TERMINATED", 10);
+        deleteSchedule(ns, "term");
+    }
+
+    @Test
+    void jitterDelaysScheduledFiresDeterministically() throws Exception {
+        String ns = "m5-jitter-" + java.util.UUID.randomUUID().toString().substring(0, 8);
+        createNamespace(ns);
+        targetWorker =
+                Worker.newBuilder()
+                        .channel(channel)
+                        .namespace(ns)
+                        .taskQueue("m5-queue")
+                        .identity("m5-jitter-worker")
+                        .maxWorkflowTaskConcurrency(4)
+                        .maxActivityConcurrency(4)
+                        .activityPollers(1)
+                        .addWorkflow(QuickWorkflowImpl.class)
+                        .build();
+        targetWorker.start();
+        Namespace namespace = metadataStore.getNamespaceByName(ns);
+        assertNotNull(namespace);
+        Map<String, Object> create = scheduleBody("jit", "QuickWorkflow", "SKIP", 800L);
+        HttpResponse<String> created =
+                send("POST", "/v1/namespaces/" + ns + "/schedules", create);
+        assertEquals(201, created.statusCode(), created.body());
+        List<ScheduleRun> runs =
+                waitForStartedRuns(namespace.namespaceId(), "jit", 2, 10);
+        boolean sawDelay = false;
+        for (ScheduleRun run : runs) {
+            long fireMs = run.fireTime().toEpochMilli();
+            long expected = Math.floorMod(("jit:" + fireMs).hashCode(), 800);
+            long createdAt = run.createdAt().toEpochMilli();
+            assertTrue(
+                    createdAt >= fireMs + expected - 5,
+                    "fire " + fireMs + " started too early: createdAt=" + createdAt
+                            + " expected jitter=" + expected);
+            if (expected > 0) {
+                sawDelay = true;
+            }
+        }
+        assertTrue(sawDelay, "jitter hash was zero for all observed fires");
+        deleteSchedule(ns, "jit");
+    }
+
+    @Test
+    void scheduleContinuesAfterInternalWorkerRestart() throws Exception {
+        String ns = "m5-restart-" + java.util.UUID.randomUUID().toString().substring(0, 8);
+        createNamespace(ns);
+        targetWorker =
+                Worker.newBuilder()
+                        .channel(channel)
+                        .namespace(ns)
+                        .taskQueue("m5-queue")
+                        .identity("m5-restart-worker")
+                        .maxWorkflowTaskConcurrency(4)
+                        .maxActivityConcurrency(4)
+                        .activityPollers(1)
+                        .addWorkflow(QuickWorkflowImpl.class)
+                        .build();
+        targetWorker.start();
+        Namespace namespace = metadataStore.getNamespaceByName(ns);
+        assertNotNull(namespace);
+        HttpResponse<String> created =
+                send(
+                        "POST",
+                        "/v1/namespaces/" + ns + "/schedules",
+                        scheduleBody("rest", "QuickWorkflow", "SKIP", 0L));
+        assertEquals(201, created.statusCode(), created.body());
+        ScheduleRun first =
+                waitForRun(
+                        namespace.namespaceId(),
+                        "rest",
+                        run -> "STARTED".equals(run.outcome()),
+                        10);
+        try {
+            internalWorkerRuntime.close();
+            Thread.sleep(2200);
+            internalWorkerRuntime.start();
+            waitForRun(
+                    namespace.namespaceId(),
+                    "rest",
+                    run ->
+                            "STARTED".equals(run.outcome())
+                                    && !run.fireKey().equals(first.fireKey()),
+                    15);
+        } finally {
+            internalWorkerRuntime.start();
+        }
+        deleteSchedule(ns, "rest");
+    }
+
+    private Map<String, Object> scheduleBody(
+            String scheduleId,
+            String workflowType,
+            String overlapPolicy,
+            Long jitterMs) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("scheduleId", scheduleId);
+        body.put("spec", Map.of("intervalSeconds", 1));
+        body.put(
+                "action",
+                Map.of(
+                        "workflowType",
+                        workflowType,
+                        "taskQueue",
+                        "m5-queue",
+                        "workflowId",
+                        scheduleId + "-{fireTimeEpochMs}"));
+        body.put("overlapPolicy", overlapPolicy);
+        body.put("catchUpWindowMs", 15_000L);
+        if (jitterMs != null) {
+            body.put("jitterMs", jitterMs);
+        }
+        return body;
+    }
+
+    private void createSchedule(
+            String ns,
+            String scheduleId,
+            String workflowType,
+            String overlapPolicy,
+            Long jitterMs)
+            throws Exception {
+        HttpResponse<String> response =
+                send(
+                        "POST",
+                        "/v1/namespaces/" + ns + "/schedules",
+                        scheduleBody(scheduleId, workflowType, overlapPolicy, jitterMs));
+        assertEquals(201, response.statusCode(), response.body());
+    }
+
+    private void deleteSchedule(String ns, String scheduleId) throws Exception {
+        HttpResponse<String> response =
+                send("DELETE", "/v1/namespaces/" + ns + "/schedules/" + scheduleId, null);
+        assertEquals(204, response.statusCode(), response.body());
+    }
+
+    private List<ScheduleRun> waitForStartedRuns(
+            java.util.UUID namespaceId, String scheduleId, int count, int timeoutSeconds)
+            throws InterruptedException {
+        long deadline = System.nanoTime() + Duration.ofSeconds(timeoutSeconds).toNanos();
+        Map<String, ScheduleRun> byFire = new LinkedHashMap<>();
+        while (System.nanoTime() < deadline) {
+            byFire.clear();
+            for (ScheduleRun run : metadataStore.listScheduleRuns(namespaceId, scheduleId, 200)) {
+                if ("STARTED".equals(run.outcome())) {
+                    byFire.putIfAbsent(run.fireKey(), run);
+                }
+            }
+            if (byFire.size() >= count) {
+                return new ArrayList<>(byFire.values());
+            }
+            Thread.sleep(100);
+        }
+        throw new AssertionError(
+                "Timed out waiting for " + count + " started runs; got " + byFire.values());
+    }
+
+    private void waitForWorkflowStatus(
+            String ns, String workflowId, String expected, int timeoutSeconds) throws Exception {
+        long deadline = System.nanoTime() + Duration.ofSeconds(timeoutSeconds).toNanos();
+        String last = null;
+        while (System.nanoTime() < deadline) {
+            HttpResponse<String> response =
+                    send(
+                            "GET",
+                            "/v1/namespaces/" + ns + "/executions/" + workflowId,
+                            null);
+            if (response.statusCode() == 200) {
+                last = String.valueOf(JsonSupport.readMap(response.body()).get("status"));
+                if (expected.equals(last)) {
+                    return;
+                }
+            }
+            Thread.sleep(100);
+        }
+        throw new AssertionError(
+                "Workflow " + workflowId + " did not reach " + expected + ", last=" + last);
     }
 
     private void createNamespace(String name) throws Exception {

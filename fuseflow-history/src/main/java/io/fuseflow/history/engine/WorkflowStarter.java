@@ -77,6 +77,7 @@ final class WorkflowStarter {
             try {
                 CreateExecutionResult result =
                         support.executionStore().createExecution(createRequest);
+                support.notifyHistoryChanged(namespace.namespaceId(), request.workflowId());
                 return new StartWorkflowResult(
                         namespace.namespaceId(),
                         request.workflowId(),

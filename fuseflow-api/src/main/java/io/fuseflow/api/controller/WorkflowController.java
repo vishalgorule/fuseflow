@@ -11,6 +11,8 @@ import io.fuseflow.contracts.model.WorkflowHistory;
 import io.fuseflow.contracts.model.HistoryEvent;
 import io.fuseflow.persistence.spi.model.VisibilityPage;
 
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -99,10 +101,17 @@ public class WorkflowController {
             @RequestParam(required = false) String runId,
             @RequestParam(required = false) String nextPageToken,
             @RequestParam(required = false) Long fromEventId,
-            @RequestParam(required = false) Integer maxBytes) {
+            @RequestParam(required = false) Integer maxBytes,
+            @RequestParam(required = false, defaultValue = "false") boolean waitForNewEvent) {
         WorkflowHistory history =
                 workflowService.history(
-                        ns, workflowId, runId, nextPageToken, fromEventId, maxBytes);
+                        ns,
+                        workflowId,
+                        runId,
+                        nextPageToken,
+                        fromEventId,
+                        maxBytes,
+                        waitForNewEvent);
         List<Map<String, Object>> events = new ArrayList<>();
         for (HistoryEvent event : history.events()) {
             Map<String, Object> item = new LinkedHashMap<>();
@@ -132,6 +141,15 @@ public class WorkflowController {
                         : new WorkflowCommands.Terminate(
                                 body.runId(), body.reason(), body.details(), body.identity()));
         return Map.of();
+    }
+
+    @DeleteMapping("/{workflowId}")
+    public ResponseEntity<Void> delete(
+            @PathVariable String ns,
+            @PathVariable String workflowId,
+            @RequestParam(required = false) String runId) {
+        workflowService.delete(ns, workflowId, runId);
+        return ResponseEntity.noContent().build();
     }
 
     @PostMapping("/{workflowId}/signal")

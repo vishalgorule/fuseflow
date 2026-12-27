@@ -2,10 +2,13 @@ package io.fuseflow.internalworker;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import io.fuseflow.contracts.error.HistoryException;
 import io.fuseflow.internalworker.rebalance.RebalanceActivityImpl;
 import io.fuseflow.internalworker.runtime.BackendAdminClient;
+import io.fuseflow.matching.engine.MatchingEngine;
 import io.fuseflow.persistence.spi.ExecutionStore;
 import io.fuseflow.persistence.spi.MetadataStore;
 import io.fuseflow.persistence.spi.TaskStore;
@@ -53,6 +56,7 @@ import java.util.UUID;
                 "fuseflow.matching.poll-interval=10ms",
                 "fuseflow.matching.tick-interval=50ms",
                 "fuseflow.matching.renew-interval=200ms",
+                "fuseflow.matching.default-partition-count=6",
                 "fuseflow.internal-worker.inprocess-name=fuseflow-m5-rebalance",
                 "fuseflow.internal-worker.inprocess-history-name=fuseflow-m5-rebalance-history",
                 "fuseflow.internal-worker.inprocess-matching-name=fuseflow-m5-rebalance-matching",
@@ -72,6 +76,7 @@ class M5RebalanceActivityTest {
     @Autowired TaskStore taskStore;
     @Autowired Clock clock;
     @Autowired BackendAdminClient adminClient;
+    @Autowired MatchingEngine matchingEngine;
 
     @DynamicPropertySource
     static void properties(DynamicPropertyRegistry registry) {
@@ -158,5 +163,19 @@ class M5RebalanceActivityTest {
         Map<String, Object> limitedResult = activity.rebalance(limited);
         assertEquals(1, ((Number) limitedResult.get("releasedShards")).intValue());
         assertEquals(0, ((Number) limitedResult.get("releasedPartitions")).intValue());
+
+        matchingEngine.updateRateLimit(namespaceId, "cfg-queue", 10);
+        assertEquals(
+                6, matchingEngine.getTaskQueue(namespaceId, "cfg-queue").partitionCount());
+
+        try (BackendAdminClient unavailable =
+                BackendAdminClient.inProcess(
+                        "missing-history-server", "missing-matching-server")) {
+            HistoryException failure =
+                    assertThrows(
+                            HistoryException.class,
+                            () -> unavailable.rebalance(Map.of("heartbeatTtlMs", 60_000L)));
+            assertEquals(HistoryException.Code.UNAVAILABLE, failure.code());
+        }
     }
 }

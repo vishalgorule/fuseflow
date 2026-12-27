@@ -34,7 +34,14 @@ public interface HistoryClient {
     WorkflowDescription describeWorkflow(UUID namespaceId, String workflowId, UUID runId);
 
     WorkflowHistory getHistory(
-            UUID namespaceId, String workflowId, UUID runId, long fromEventId, int maxBytes);
+            UUID namespaceId,
+            String workflowId,
+            UUID runId,
+            long fromEventId,
+            int maxBytes,
+            boolean waitForNewEvent);
+
+    void deleteWorkflow(UUID namespaceId, String workflowId, UUID runId);
 
     WorkflowHistory getWorkflowTaskHistory(String taskToken, String nextPageToken);
 

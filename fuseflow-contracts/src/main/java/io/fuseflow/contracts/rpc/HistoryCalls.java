@@ -19,7 +19,15 @@ public final class HistoryCalls {
     }
 
     public record GetHistory(
-            UUID namespaceId, String workflowId, UUID runId, long fromEventId, int maxBytes) {
+            UUID namespaceId,
+            String workflowId,
+            UUID runId,
+            long fromEventId,
+            int maxBytes,
+            boolean waitForNewEvent) {
+    }
+
+    public record DeleteWorkflow(UUID namespaceId, String workflowId, UUID runId) {
     }
 
     public record GetWorkflowTaskHistory(String taskToken, String nextPageToken) {

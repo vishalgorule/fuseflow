@@ -31,6 +31,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Shared dependencies and common store operations for the history handlers.
@@ -73,6 +74,7 @@ final class HistorySupport {
     private final ShardOwnership shards;
     private final Clock clock;
     private final Duration retentionOverride;
+    private final Map<String, Object> historyWaitLocks = new ConcurrentHashMap<>();
 
     HistorySupport(
             ExecutionStore executionStore,
@@ -204,7 +206,9 @@ final class HistorySupport {
 
     ExecutionUpdateResult apply(ExecutionUpdateRequest request) {
         try {
-            return executionStore.updateExecution(request);
+            ExecutionUpdateResult result = executionStore.updateExecution(request);
+            notifyHistoryChanged(request.namespaceId(), request.workflowId());
+            return result;
         } catch (StoreException.Fenced e) {
             shards.release(request.shardId());
             throw new HistoryException(Code.OWNER_MISMATCH, e.getMessage());
@@ -214,6 +218,18 @@ final class HistorySupport {
             throw new HistoryException(Code.NOT_FOUND, e.getMessage());
         } catch (StoreException.InvalidArgument e) {
             throw new HistoryException(Code.INVALID_ARGUMENT, e.getMessage());
+        }
+    }
+
+    Object historyWaitLock(UUID namespaceId, String workflowId) {
+        return historyWaitLocks.computeIfAbsent(
+                namespaceId + "|" + workflowId, ignored -> new Object());
+    }
+
+    void notifyHistoryChanged(UUID namespaceId, String workflowId) {
+        Object lock = historyWaitLock(namespaceId, workflowId);
+        synchronized (lock) {
+            lock.notifyAll();
         }
     }
 

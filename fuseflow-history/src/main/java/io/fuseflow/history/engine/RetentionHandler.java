@@ -1,5 +1,6 @@
 package io.fuseflow.history.engine;
 
+import io.fuseflow.contracts.error.HistoryException;
 import io.fuseflow.contracts.json.Json;
 import io.fuseflow.persistence.spi.ArchivalStore;
 import io.fuseflow.persistence.spi.ExecutionStore;
@@ -62,6 +63,33 @@ final class RetentionHandler {
         purge(task.namespaceId(), task.workflowId(), task.runId(), false);
     }
 
+    /** Deletes a closed run on operator request. Open runs are rejected. */
+    void deleteClosedRun(UUID namespaceId, String workflowId, UUID runId) {
+        HistorySupport.requireText(workflowId, "workflowId");
+        int shardId = support.shardIdFor(namespaceId, workflowId);
+        support.ensureOwned(shardId);
+        UUID effectiveRunId = support.resolveRunId(shardId, namespaceId, workflowId, runId);
+        ExecutionLoad load =
+                support.executionStore()
+                        .loadExecution(shardId, namespaceId, workflowId, effectiveRunId);
+        if (load == null) {
+            support.visibilityStore().delete(namespaceId, workflowId, effectiveRunId);
+            throw new HistoryException(
+                    HistoryException.Code.NOT_FOUND,
+                    "Run not found: " + workflowId + "/" + effectiveRunId);
+        }
+        ExecutionRecord execution = load.execution();
+        if (execution.status() == WorkflowStatus.RUNNING) {
+            throw new HistoryException(
+                    HistoryException.Code.FAILED_PRECONDITION,
+                    "Workflow is still running; only closed runs may be deleted");
+        }
+        deleteInBatches(execution);
+        support.visibilityStore().delete(namespaceId, workflowId, effectiveRunId);
+        support.notifyHistoryChanged(namespaceId, workflowId);
+        failures.remove(effectiveRunId);
+    }
+
     /**
      * Archives (when enabled) and deletes one run. Returns false when the run is missing or open
      * and deletion was not allowed. Archive or store failures propagate so the task retries.
@@ -84,6 +112,7 @@ final class RetentionHandler {
             archiveIfEnabled(execution, load.snapshot());
             deleteInBatches(execution);
             support.visibilityStore().delete(namespaceId, workflowId, runId);
+            support.notifyHistoryChanged(namespaceId, workflowId);
             failures.remove(runId);
             return true;
         } catch (RuntimeException e) {
@@ -123,12 +152,14 @@ final class RetentionHandler {
         String namespaceName = namespace.name();
         String historyUri = null;
         String visibilityUri = null;
+        String archivalUri = HistorySupport.blankToNull(namespace.archivalUri());
         if (archiveHistory) {
             byte[] jsonl = buildHistoryJsonl(execution, snapshot);
             historyUri =
                     archivalStore.archiveHistory(
                             execution.namespaceId(),
                             namespaceName,
+                            archivalUri,
                             execution.workflowId(),
                             execution.runId(),
                             jsonl);
@@ -138,22 +169,21 @@ final class RetentionHandler {
                     archivalStore.archiveVisibility(
                             execution.namespaceId(),
                             namespaceName,
+                            archivalUri,
                             execution.workflowId(),
                             execution.runId(),
                             visibilityRecord(execution));
         }
-        if (archiveHistory) {
-            support.metadataStore()
-                    .putArchiveIndex(
-                            new ArchiveIndexRecord(
-                                    execution.namespaceId(),
-                                    execution.workflowId(),
-                                    execution.runId(),
-                                    namespaceName,
-                                    historyUri,
-                                    visibilityUri,
-                                    support.now()));
-        }
+        support.metadataStore()
+                .putArchiveIndex(
+                        new ArchiveIndexRecord(
+                                execution.namespaceId(),
+                                execution.workflowId(),
+                                execution.runId(),
+                                namespaceName,
+                                historyUri,
+                                visibilityUri,
+                                support.now()));
     }
 
     private void deleteInBatches(ExecutionRecord execution) {

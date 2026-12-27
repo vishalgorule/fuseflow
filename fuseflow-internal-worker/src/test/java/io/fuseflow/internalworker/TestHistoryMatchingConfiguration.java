@@ -87,7 +87,9 @@ public class TestHistoryMatchingConfiguration {
             @Value("${fuseflow.matching.poller-active-window:30s}") Duration pollerActiveWindow,
             @Value("${fuseflow.matching.alert-window:60s}") Duration alertWindow,
             @Value("${fuseflow.matching.max-ready-backlog-per-partition:100000}")
-                    long maxReadyBacklogPerPartition) {
+                    long maxReadyBacklogPerPartition,
+            @Value("${fuseflow.matching.default-partition-count:4}")
+                    int defaultPartitionCount) {
         return new MatchingEngine(
                 taskStore,
                 metadataStore,
@@ -100,7 +102,8 @@ public class TestHistoryMatchingConfiguration {
                 activityDeliveryLease,
                 pollerActiveWindow,
                 alertWindow,
-                maxReadyBacklogPerPartition);
+                maxReadyBacklogPerPartition,
+                defaultPartitionCount);
     }
 
     @Bean(destroyMethod = "close")

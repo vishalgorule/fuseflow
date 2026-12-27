@@ -23,6 +23,8 @@ import io.fuseflow.persistence.spi.model.Partition;
 import io.fuseflow.persistence.spi.model.ServiceNode;
 import io.fuseflow.persistence.spi.model.TaskQueueMetadata;
 
+import io.grpc.Context;
+
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Duration;
@@ -54,6 +56,8 @@ public final class MatchingEngine implements MatchingStub {
     public static final Duration DEFAULT_ALERT_WINDOW = Duration.ofSeconds(60);
     public static final Duration DEFAULT_STICKY_IDLE_EXPIRY = Duration.ofMinutes(10);
     public static final long MAX_READY_BACKLOG_PER_PARTITION = 100_000;
+    public static final int DEFAULT_PARTITION_COUNT = 4;
+    private static final Duration MIN_POLL_WAIT = Duration.ofMillis(200);
 
     private final TaskStore taskStore;
     private final MetadataStore metadataStore;
@@ -68,6 +72,7 @@ public final class MatchingEngine implements MatchingStub {
     private final MatchingMetrics metrics;
     private final MatchingMonitor monitor;
     private final long maxReadyBacklogPerPartition;
+    private final int defaultPartitionCount;
     private final String nodeAddress;
 
     private final Map<PartitionOwnership.Key, Instant> stickyActivity = new ConcurrentHashMap<>();
@@ -157,6 +162,39 @@ public final class MatchingEngine implements MatchingStub {
             Duration pollerActiveWindow,
             Duration alertWindow,
             long maxReadyBacklogPerPartition) {
+        this(
+                taskStore,
+                metadataStore,
+                clock,
+                nodeId,
+                nodeAddress,
+                partitionLeaseTtl,
+                pollInterval,
+                workflowDeliveryLease,
+                activityDeliveryLease,
+                pollerActiveWindow,
+                alertWindow,
+                maxReadyBacklogPerPartition,
+                DEFAULT_PARTITION_COUNT);
+    }
+
+    public MatchingEngine(
+            TaskStore taskStore,
+            MetadataStore metadataStore,
+            Clock clock,
+            String nodeId,
+            String nodeAddress,
+            Duration partitionLeaseTtl,
+            Duration pollInterval,
+            Duration workflowDeliveryLease,
+            Duration activityDeliveryLease,
+            Duration pollerActiveWindow,
+            Duration alertWindow,
+            long maxReadyBacklogPerPartition,
+            int defaultPartitionCount) {
+        if (defaultPartitionCount < 1 || defaultPartitionCount > 64) {
+            throw new IllegalArgumentException("defaultPartitionCount must be in range 1..64");
+        }
         this.taskStore = taskStore;
         this.nodeAddress = nodeAddress == null || nodeAddress.isBlank() ? nodeId : nodeAddress;
         this.metadataStore = metadataStore;
@@ -185,6 +223,12 @@ public final class MatchingEngine implements MatchingStub {
                 maxReadyBacklogPerPartition <= 0
                         ? MAX_READY_BACKLOG_PER_PARTITION
                         : maxReadyBacklogPerPartition;
+        this.defaultPartitionCount = defaultPartitionCount;
+    }
+
+    private TaskQueueMetadata getOrCreateQueue(UUID namespaceId, String queueName) {
+        return metadataStore.getOrCreateTaskQueue(
+                namespaceId, queueName, defaultPartitionCount, clock.instant());
     }
 
     public static String normalPartitionKey(int index) {
@@ -247,8 +291,7 @@ public final class MatchingEngine implements MatchingStub {
         }
         requireText(request.queueName(), "taskQueue");
         TaskQueueMetadata metadata =
-                metadataStore.getOrCreateTaskQueue(
-                        request.namespaceId(), request.queueName(), clock.instant());
+                getOrCreateQueue(request.namespaceId(), request.queueName());
         monitor.track(request.namespaceId(), request.queueName());
         checkRateLimit(request.namespaceId(), request.queueName(), metadata);
         boolean sticky = request.stickyQueueName() != null && !request.stickyQueueName().isBlank();
@@ -296,8 +339,7 @@ public final class MatchingEngine implements MatchingStub {
         }
         requireText(request.queueName(), "taskQueue");
         TaskQueueMetadata metadata =
-                metadataStore.getOrCreateTaskQueue(
-                        request.namespaceId(), request.queueName(), clock.instant());
+                getOrCreateQueue(request.namespaceId(), request.queueName());
         monitor.track(request.namespaceId(), request.queueName());
         checkRateLimit(request.namespaceId(), request.queueName(), metadata);
         String routingKey = request.runId() + "/" + request.activityId();
@@ -345,8 +387,7 @@ public final class MatchingEngine implements MatchingStub {
         }
         requireText(request.queueName(), "taskQueue");
         TaskQueueMetadata metadata =
-                metadataStore.getOrCreateTaskQueue(
-                        request.namespaceId(), request.queueName(), clock.instant());
+                getOrCreateQueue(request.namespaceId(), request.queueName());
         monitor.track(request.namespaceId(), request.queueName());
         String partitionKey =
                 normalPartitionKey(
@@ -419,8 +460,7 @@ public final class MatchingEngine implements MatchingStub {
         }
         requireText(request.taskQueue(), "taskQueue");
         TaskQueueMetadata metadata =
-                metadataStore.getOrCreateTaskQueue(
-                        request.namespaceId(), request.taskQueue(), clock.instant());
+                getOrCreateQueue(request.namespaceId(), request.taskQueue());
         monitor.track(request.namespaceId(), request.taskQueue());
         checkRateLimit(request.namespaceId(), request.taskQueue(), metadata);
         StickyAttributes stickyAttributes = request.stickyAttributes();
@@ -458,8 +498,7 @@ public final class MatchingEngine implements MatchingStub {
         }
         requireText(request.taskQueue(), "taskQueue");
         TaskQueueMetadata metadata =
-                metadataStore.getOrCreateTaskQueue(
-                        request.namespaceId(), request.taskQueue(), clock.instant());
+                getOrCreateQueue(request.namespaceId(), request.taskQueue());
         monitor.track(request.namespaceId(), request.taskQueue());
         checkRateLimit(request.namespaceId(), request.taskQueue(), metadata);
         List<String> partitions =
@@ -494,22 +533,21 @@ public final class MatchingEngine implements MatchingStub {
                 kinds.size() == 1 && kinds.contains(MatchingTaskKind.ACTIVITY)
                         ? activityDeliveryLease
                         : workflowDeliveryLease;
+        int nextPartition = 0;
         while (true) {
+            if (Context.current().isCancelled()) {
+                return Optional.empty();
+            }
             Instant now = clock.instant();
-            for (String partitionKey : partitions) {
-                pollers.touch(
-                        namespaceId, queueName, identity, buildId, sticky, partitionKey, now);
-                if (sticky) {
-                    stickyActivity.put(
-                            new PartitionOwnership.Key(namespaceId, queueName, partitionKey), now);
-                }
-                Long rangeId = tryOwned(namespaceId, queueName, partitionKey);
-                if (rangeId == null) {
-                    continue;
-                }
+            String partitionKey = partitions.get(Math.floorMod(nextPartition++, partitions.size()));
+            pollers.touch(namespaceId, queueName, identity, buildId, sticky, partitionKey, now);
+            if (sticky) {
+                stickyActivity.put(
+                        new PartitionOwnership.Key(namespaceId, queueName, partitionKey), now);
+            }
+            Long rangeId = tryOwned(namespaceId, queueName, partitionKey);
+            if (rangeId != null) {
                 try {
-                    taskStore.expireDispatched(
-                            namespaceId, queueName, partitionKey, rangeId, now);
                     List<MatchingTask> tasks =
                             taskStore.pollAny(
                                     namespaceId,
@@ -548,12 +586,10 @@ public final class MatchingEngine implements MatchingStub {
             if (remainingNanos <= 0) {
                 return Optional.empty();
             }
+            long minimumWaitNanos = Math.max(pollInterval.toNanos(), MIN_POLL_WAIT.toNanos());
             Duration waitDuration =
-                    Duration.ofNanos(
-                            Math.min(
-                                    remainingNanos,
-                                    Math.max(1, pollInterval.toNanos())));
-            awaitSignal(namespaceId, queueName, partitions.get(0), waitDuration);
+                    Duration.ofNanos(Math.min(remainingNanos, Math.max(1, minimumWaitNanos)));
+            awaitSignal(namespaceId, queueName, partitionKey, waitDuration);
         }
     }
 
@@ -582,7 +618,7 @@ public final class MatchingEngine implements MatchingStub {
     @Override
     public TaskQueueDescription describe(UUID namespaceId, String queueName) {
         TaskQueueMetadata metadata =
-                metadataStore.getOrCreateTaskQueue(namespaceId, queueName, clock.instant());
+                getOrCreateQueue(namespaceId, queueName);
         monitor.track(namespaceId, queueName);
         Instant now = clock.instant();
         long ready = 0;
@@ -784,8 +820,7 @@ public final class MatchingEngine implements MatchingStub {
                     Code.INVALID_ARGUMENT, "rateLimitOpsPerSec must not be negative");
         }
         Instant now = clock.instant();
-        TaskQueueMetadata existing =
-                metadataStore.getOrCreateTaskQueue(namespaceId, queueName, now);
+        TaskQueueMetadata existing = getOrCreateQueue(namespaceId, queueName);
         return metadataStore.upsertTaskQueue(
                 copyQueue(
                         existing,
@@ -799,8 +834,7 @@ public final class MatchingEngine implements MatchingStub {
     public TaskQueueMetadata updateVersioningRules(
             UUID namespaceId, String queueName, Map<String, Object> body) {
         Instant now = clock.instant();
-        TaskQueueMetadata existing =
-                metadataStore.getOrCreateTaskQueue(namespaceId, queueName, now);
+        TaskQueueMetadata existing = getOrCreateQueue(namespaceId, queueName);
         String versioningJson = body == null ? existing.versioningJson() : Json.write(body);
         return metadataStore.upsertTaskQueue(
                 copyQueue(existing, now, existing.rateLimitOpsPerSec(), versioningJson));

@@ -5,6 +5,8 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.fuseflow.contracts.json.Json;
+import io.fuseflow.history.engine.HistoryEngine;
+import io.fuseflow.persistence.spi.ArchivalStore;
 import io.fuseflow.sdk.annotation.WorkflowInterface;
 import io.fuseflow.sdk.annotation.WorkflowMethod;
 import io.fuseflow.sdk.worker.Worker;
@@ -15,6 +17,7 @@ import io.grpc.inprocess.InProcessChannelBuilder;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
@@ -52,6 +55,7 @@ import java.util.concurrent.TimeUnit;
                 "fuseflow.history.tick-interval=25ms",
                 "fuseflow.history.renew-interval=250ms",
                 "fuseflow.history.retention-override=1s",
+                "fuseflow.history.archive-alert-window=300ms",
                 "fuseflow.matching.node-id=m5-retention-matching",
                 "fuseflow.matching.poll-interval=10ms",
                 "fuseflow.matching.tick-interval=50ms",
@@ -69,6 +73,9 @@ class M5RetentionFlowTest {
 
     @Value("${local.server.port}")
     int port;
+
+    @Autowired HistoryEngine historyEngine;
+    @Autowired ArchivalStore archivalStore;
 
     private final HttpClient http = HttpClient.newHttpClient();
     private ManagedChannel channel;
@@ -166,6 +173,63 @@ class M5RetentionFlowTest {
     }
 
     @Test
+    void archivalFailurePostponesDeleteAlertsAndRecoveryUsesNamespaceUri() throws Exception {
+        SwitchableArchivalStore store = (SwitchableArchivalStore) archivalStore;
+        store.reset();
+        store.fail(true);
+        try {
+            String ns = "m5-arch-" + UUID.randomUUID().toString().substring(0, 8);
+            Map<String, Object> body = new LinkedHashMap<>();
+            body.put("name", ns);
+            body.put("retentionDays", 30);
+            body.put("historyArchival", true);
+            body.put("visibilityArchival", true);
+            body.put("archivalUri", "s3://tenant-bucket/tenant-prefix");
+            HttpResponse<String> created = send("POST", "/v1/admin/namespaces", body);
+            assertEquals(201, created.statusCode(), created.body());
+
+            worker =
+                    Worker.newBuilder()
+                            .channel(channel)
+                            .namespace(ns)
+                            .taskQueue("q")
+                            .identity("m5-arch-worker")
+                            .maxWorkflowTaskConcurrency(4)
+                            .maxActivityConcurrency(4)
+                            .activityPollers(1)
+                            .addWorkflow(QuickWorkflowImpl.class)
+                            .build();
+            worker.start();
+            String runId = start(ns, "archived-1", "QuickWorkflow");
+            waitForStatus(ns, "archived-1", "COMPLETED", Duration.ofSeconds(10));
+
+            long alertDeadline = System.nanoTime() + Duration.ofSeconds(10).toNanos();
+            while (System.nanoTime() < alertDeadline && historyEngine.activeAlerts().isEmpty()) {
+                Thread.sleep(100);
+            }
+            assertFalse(historyEngine.activeAlerts().isEmpty(), "archive failure alert was not raised");
+            HttpResponse<String> liveHistory =
+                    get("/v1/namespaces/" + ns + "/executions/archived-1/history");
+            assertEquals(200, liveHistory.statusCode(), liveHistory.body());
+            assertFalse(liveHistory.body().contains("\"archived\":true"));
+
+            store.fail(false);
+            HttpResponse<String> archived = waitForArchived(ns, "archived-1", Duration.ofSeconds(15));
+            assertTrue(archived.body().contains("\"archived\":true"), archived.body());
+            assertTrue(archived.body().contains("WorkflowExecutionStarted"), archived.body());
+            assertEquals(
+                    "s3://tenant-bucket/tenant-prefix",
+                    store.historyArchivalUri(UUID.fromString(runId)));
+            assertEquals(
+                    "s3://tenant-bucket/tenant-prefix",
+                    store.visibilityArchivalUri(UUID.fromString(runId)));
+            assertTrue(historyEngine.activeAlerts().isEmpty());
+        } finally {
+            store.reset();
+        }
+    }
+
+    @Test
     void namespaceDeleteWithoutForceWorksWhenNoOpenRunsOrSchedules() throws Exception {
         String ns = "m5-del-" + UUID.randomUUID().toString().substring(0, 8);
         createNamespace(ns);
@@ -194,7 +258,7 @@ class M5RetentionFlowTest {
         assertEquals(201, response.statusCode(), response.body());
     }
 
-    private void start(String ns, String workflowId, String workflowType) throws Exception {
+    private String start(String ns, String workflowId, String workflowType) throws Exception {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("workflowId", workflowId);
         body.put("workflowType", workflowType);
@@ -203,6 +267,23 @@ class M5RetentionFlowTest {
         HttpResponse<String> response =
                 send("POST", "/v1/namespaces/" + ns + "/executions", body);
         assertEquals(200, response.statusCode(), response.body());
+        return Json.string(Json.readMap(response.body()), "runId");
+    }
+
+    private HttpResponse<String> waitForArchived(String ns, String workflowId, Duration timeout)
+            throws Exception {
+        long deadline = System.nanoTime() + timeout.toNanos();
+        HttpResponse<String> last = null;
+        while (System.nanoTime() < deadline) {
+            last = get("/v1/namespaces/" + ns + "/executions/" + workflowId + "/history");
+            if (last.statusCode() == 200 && last.body().contains("\"archived\":true")) {
+                return last;
+            }
+            Thread.sleep(100);
+        }
+        throw new AssertionError(
+                "Workflow " + workflowId + " was not archived; last="
+                        + (last == null ? "none" : last.statusCode() + " " + last.body()));
     }
 
     private String describeStatus(String ns, String workflowId) throws Exception {

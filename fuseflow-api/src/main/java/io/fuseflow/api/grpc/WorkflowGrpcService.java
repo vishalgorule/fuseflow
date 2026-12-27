@@ -24,6 +24,7 @@ import io.fuseflow.contracts.model.HistoryEvent;
 import io.grpc.Context;
 import io.grpc.Deadline;
 import io.grpc.stub.StreamObserver;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 import java.time.Duration;
@@ -43,14 +44,17 @@ public class WorkflowGrpcService
     private final WorkflowService workflowService;
     private final WorkerService workerService;
     private final TaskQueueService taskQueueService;
+    private final Duration pollTimeout;
 
     public WorkflowGrpcService(
             WorkflowService workflowService,
             WorkerService workerService,
-            TaskQueueService taskQueueService) {
+            TaskQueueService taskQueueService,
+            @Value("${fuseflow.api.poll-timeout:20s}") Duration pollTimeout) {
         this.workflowService = workflowService;
         this.workerService = workerService;
         this.taskQueueService = taskQueueService;
+        this.pollTimeout = pollTimeout;
     }
 
     @Override
@@ -218,7 +222,8 @@ public class WorkflowGrpcService
                             GrpcSupport.blankToNull(execution.getRunId()),
                             null,
                             fromEventId,
-                            request.getMaxBytes());
+                            request.getMaxBytes(),
+                            request.getWaitForNewEvent());
             io.fuseflow.api.v1.GetWorkflowExecutionHistoryResponse.Builder response =
                     io.fuseflow.api.v1.GetWorkflowExecutionHistoryResponse.newBuilder();
             for (HistoryEvent event : history.events()) {
@@ -251,6 +256,25 @@ public class WorkflowGrpcService
                             GrpcSupport.blankToNull(request.getIdentity())));
             responseObserver.onNext(
                     io.fuseflow.api.v1.TerminateWorkflowExecutionResponse.newBuilder().build());
+            responseObserver.onCompleted();
+        } catch (RuntimeException e) {
+            responseObserver.onError(GrpcErrors.toStatus(e));
+        }
+    }
+
+    @Override
+    public void deleteWorkflowExecution(
+            io.fuseflow.api.v1.DeleteWorkflowExecutionRequest request,
+            StreamObserver<io.fuseflow.api.v1.DeleteWorkflowExecutionResponse>
+                    responseObserver) {
+        try {
+            io.fuseflow.api.v1.WorkflowExecution execution = request.getExecution();
+            workflowService.delete(
+                    request.getNamespace(),
+                    execution.getWorkflowId(),
+                    GrpcSupport.blankToNull(execution.getRunId()));
+            responseObserver.onNext(
+                    io.fuseflow.api.v1.DeleteWorkflowExecutionResponse.newBuilder().build());
             responseObserver.onCompleted();
         } catch (RuntimeException e) {
             responseObserver.onError(GrpcErrors.toStatus(e));
@@ -867,8 +891,8 @@ public class WorkflowGrpcService
         }
     }
 
-    private static long pollTimeoutMs() {
-        long millis = 20_000;
+    private long pollTimeoutMs() {
+        long millis = pollTimeout.toMillis();
         Deadline deadline = Context.current().getDeadline();
         if (deadline != null) {
             long remaining = deadline.timeRemaining(TimeUnit.MILLISECONDS);

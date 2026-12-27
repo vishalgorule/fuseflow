@@ -14,6 +14,7 @@ import io.fuseflow.persistence.spi.model.Schedule;
 
 import org.springframework.stereotype.Service;
 
+import java.net.URI;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
@@ -68,6 +69,7 @@ public class NamespaceService {
         if (apiRateLimit < 0 || queueRateLimit < 0) {
             throw new HistoryException(Code.INVALID_ARGUMENT, "Rate limits must not be negative");
         }
+        String archivalUri = normalizeArchivalUri(command.archivalUri());
         Instant now = clock.instant();
         Namespace namespace =
                 Namespace.builder()
@@ -81,7 +83,7 @@ public class NamespaceService {
                         .taskQueueRateLimitOps(queueRateLimit)
                         .historyArchival(Boolean.TRUE.equals(command.historyArchival()))
                         .visibilityArchival(Boolean.TRUE.equals(command.visibilityArchival()))
-                        .archivalUri(command.archivalUri())
+                        .archivalUri(archivalUri)
                         .version(0)
                         .createdAt(now)
                         .updatedAt(now)
@@ -141,7 +143,7 @@ public class NamespaceService {
             builder.visibilityArchival(safe.visibilityArchival());
         }
         if (safe.archivalUri() != null) {
-            builder.archivalUri(safe.archivalUri());
+            builder.archivalUri(normalizeArchivalUri(safe.archivalUri()));
         }
         return metadataStore.updateNamespace(builder.build(), existing.version());
     }
@@ -239,6 +241,27 @@ public class NamespaceService {
         if (retentionDays < 1 || retentionDays > 365) {
             throw new HistoryException(
                     Code.INVALID_ARGUMENT, "retentionDays must be in range 1..365");
+        }
+    }
+
+    private static String normalizeArchivalUri(String value) {
+        if (value == null || value.isBlank()) {
+            return null;
+        }
+        String trimmed = value.trim();
+        try {
+            URI uri = URI.create(trimmed);
+            if (!"s3".equalsIgnoreCase(uri.getScheme())
+                    || uri.getHost() == null
+                    || uri.getHost().isBlank()
+                    || uri.getQuery() != null
+                    || uri.getFragment() != null) {
+                throw new IllegalArgumentException("invalid archival URI");
+            }
+            return trimmed;
+        } catch (IllegalArgumentException e) {
+            throw new HistoryException(
+                    Code.INVALID_ARGUMENT, "archivalUri must match s3://<bucket>[/<prefix>]");
         }
     }
 

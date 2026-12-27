@@ -57,6 +57,15 @@ public interface MetadataStore {
      */
     TaskQueueMetadata getOrCreateTaskQueue(UUID namespaceId, String name, Instant now);
 
+    /**
+     * Creates the task queue row with the given partition count if absent. The partition count is
+     * immutable after creation.
+     */
+    default TaskQueueMetadata getOrCreateTaskQueue(
+            UUID namespaceId, String name, int partitionCount, Instant now) {
+        return getOrCreateTaskQueue(namespaceId, name, now);
+    }
+
     TaskQueueMetadata upsertTaskQueue(TaskQueueMetadata metadata);
 
     List<TaskQueueMetadata> listTaskQueues(UUID namespaceId);

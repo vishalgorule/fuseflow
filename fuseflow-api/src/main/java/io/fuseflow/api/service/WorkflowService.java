@@ -93,7 +93,8 @@ public class WorkflowService {
             String runId,
             String nextPageToken,
             Long fromEventId,
-            Integer maxBytes) {
+            Integer maxBytes,
+            boolean waitForNewEvent) {
         Namespace namespace = namespaceLookup.require(namespaceName);
         if (maxBytes != null && maxBytes < 0) {
             throw new HistoryException(Code.INVALID_ARGUMENT, "maxBytes must not be negative");
@@ -104,7 +105,14 @@ public class WorkflowService {
                 workflowId,
                 RequestParsing.parseUuidOrNull(runId),
                 from,
-                maxBytes == null ? 0 : maxBytes);
+                maxBytes == null ? 0 : maxBytes,
+                waitForNewEvent);
+    }
+
+    public void delete(String namespaceName, String workflowId, String runId) {
+        Namespace namespace = namespaceLookup.require(namespaceName);
+        historyClient.deleteWorkflow(
+                namespace.namespaceId(), workflowId, RequestParsing.parseUuidOrNull(runId));
     }
 
     public WorkflowHistory historyForTask(String taskToken, String nextPageToken) {

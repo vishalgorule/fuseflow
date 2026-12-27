@@ -78,7 +78,15 @@ public class HistoryGrpcService extends HistoryServiceGrpc.HistoryServiceImplBas
                         call.workflowId(),
                         call.runId(),
                         call.fromEventId(),
-                        call.maxBytes());
+                        call.maxBytes(),
+                        call.waitForNewEvent());
+            }
+            case "deleteWorkflow" -> {
+                HistoryCalls.DeleteWorkflow call =
+                        Json.read(json, HistoryCalls.DeleteWorkflow.class);
+                engine.deleteWorkflowExecution(
+                        call.namespaceId(), call.workflowId(), call.runId());
+                yield null;
             }
             case "getWorkflowTaskHistory" -> {
                 HistoryCalls.GetWorkflowTaskHistory call =

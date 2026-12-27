@@ -1,7 +1,8 @@
 package io.fuseflow.persistence.archival;
 
 /**
- * Configuration for the S3-compatible archival store.
+ * Configuration for the S3-compatible archival store. The default bucket and prefix are optional
+ * when each namespace supplies its own archive URI.
  */
 public record S3ArchivalConfig(
         String endpoint,
@@ -16,8 +17,8 @@ public record S3ArchivalConfig(
         if (region == null || region.isBlank()) {
             region = "us-east-1";
         }
-        if (bucket == null || bucket.isBlank()) {
-            throw new IllegalArgumentException("S3 archival bucket is required");
+        if (bucket == null) {
+            bucket = "";
         }
         if (prefix == null) {
             prefix = "";

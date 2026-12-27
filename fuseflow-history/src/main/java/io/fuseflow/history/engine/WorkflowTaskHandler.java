@@ -114,7 +114,7 @@ final class WorkflowTaskHandler {
                         loaded = support.load(shardId, request.namespaceId(), workflowId, runId);
                     } catch (HistoryException e) {
                         support.matching().ack(task);
-                        continue;
+                        break;
                     }
                     ExecutionRecord execution = loaded.execution();
                     WorkflowState state = loaded.state();
@@ -124,10 +124,7 @@ final class WorkflowTaskHandler {
                             || open.scheduledEventId() != scheduledEventId
                             || open.attempt() != attempt) {
                         support.matching().ack(task);
-                        if (System.nanoTime() >= deadlineNanos) {
-                            return Optional.empty();
-                        }
-                        continue;
+                        break;
                     }
                     Instant now = support.now();
                     long startedEventId;

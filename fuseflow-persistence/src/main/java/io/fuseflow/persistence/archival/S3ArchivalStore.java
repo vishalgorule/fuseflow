@@ -50,31 +50,35 @@ public final class S3ArchivalStore implements ArchivalStore {
     public String archiveHistory(
             UUID namespaceId,
             String namespaceName,
+            String archivalUri,
             String workflowId,
             UUID runId,
             byte[] historyJsonl) {
-        String key = key(namespaceName, workflowId, runId, "history.jsonl");
-        put(key, historyJsonl == null ? new byte[0] : historyJsonl);
-        return "s3://" + config.bucket() + "/" + key;
+        ArchiveTarget target = target(archivalUri);
+        String key = key(target.prefix(), namespaceName, workflowId, runId, "history.jsonl");
+        put(target.bucket(), key, historyJsonl == null ? new byte[0] : historyJsonl);
+        return "s3://" + target.bucket() + "/" + key;
     }
 
     @Override
     public String archiveVisibility(
             UUID namespaceId,
             String namespaceName,
+            String archivalUri,
             String workflowId,
             UUID runId,
             VisibilityRecord record) {
-        String key = key(namespaceName, workflowId, runId, "visibility.json");
-        put(key, visibilityJson(record).getBytes(StandardCharsets.UTF_8));
-        return "s3://" + config.bucket() + "/" + key;
+        ArchiveTarget target = target(archivalUri);
+        String key = key(target.prefix(), namespaceName, workflowId, runId, "visibility.json");
+        put(target.bucket(), key, visibilityJson(record).getBytes(StandardCharsets.UTF_8));
+        return "s3://" + target.bucket() + "/" + key;
     }
 
     @Override
-    public Optional<byte[]> getArchivedHistory(
-            UUID namespaceId, String namespaceName, String workflowId, UUID runId) {
-        String key = key(namespaceName, workflowId, runId, "history.jsonl");
-        URI uri = objectUri(key);
+    public Optional<byte[]> getArchivedHistory(String objectUri) {
+        ArchiveTarget target = parseUri(objectUri);
+        String key = target.prefix();
+        URI uri = objectUri(target.bucket(), key);
         try {
             HttpRequest request =
                     signedRequest("GET", uri, key, new byte[0])
@@ -97,8 +101,8 @@ public final class S3ArchivalStore implements ArchivalStore {
         }
     }
 
-    private void put(String key, byte[] body) {
-        URI uri = objectUri(key);
+    private void put(String bucket, String key, byte[] body) {
+        URI uri = objectUri(bucket, key);
         try {
             HttpRequest request =
                     signedRequest("PUT", uri, key, body)
@@ -122,9 +126,42 @@ public final class S3ArchivalStore implements ArchivalStore {
         }
     }
 
-    private String key(String namespaceName, String workflowId, UUID runId, String file) {
+    private ArchiveTarget target(String archivalUri) {
+        if (archivalUri != null && !archivalUri.isBlank()) {
+            return parseUri(archivalUri.trim());
+        }
+        if (config.bucket() == null || config.bucket().isBlank()) {
+            throw new ArchivalException(
+                    "Archival bucket is not configured and namespace has no archivalUri");
+        }
+        return new ArchiveTarget(config.bucket().trim(), trimSlashes(config.prefix()));
+    }
+
+    private static ArchiveTarget parseUri(String uriValue) {
+        if (uriValue == null || uriValue.isBlank()) {
+            throw new ArchivalException("Archival URI is required");
+        }
+        URI uri;
+        try {
+            uri = URI.create(uriValue.trim());
+        } catch (IllegalArgumentException e) {
+            throw new ArchivalException("Invalid archival URI: " + uriValue, e);
+        }
+        if (!"s3".equalsIgnoreCase(uri.getScheme())
+                || uri.getHost() == null
+                || uri.getHost().isBlank()
+                || uri.getQuery() != null
+                || uri.getFragment() != null) {
+            throw new ArchivalException(
+                    "Archival URI must match s3://<bucket>[/<prefix>]: " + uriValue);
+        }
+        String path = uri.getPath() == null ? "" : trimSlashes(uri.getPath());
+        return new ArchiveTarget(uri.getHost(), path);
+    }
+
+    private static String key(
+            String prefix, String namespaceName, String workflowId, UUID runId, String file) {
         StringBuilder key = new StringBuilder();
-        String prefix = config.prefix();
         if (prefix != null && !prefix.isBlank()) {
             key.append(trimSlashes(prefix)).append('/');
         }
@@ -138,22 +175,22 @@ public final class S3ArchivalStore implements ArchivalStore {
         return key.toString();
     }
 
-    private URI objectUri(String key) {
+    private URI objectUri(String bucket, String key) {
         String encodedKey = encodeKey(key);
         String endpoint = config.endpoint();
         if (endpoint != null && !endpoint.isBlank()) {
             String base = endpoint.endsWith("/") ? endpoint.substring(0, endpoint.length() - 1) : endpoint;
             if (config.pathStyle()) {
-                return URI.create(base + "/" + encodeSegment(config.bucket()) + "/" + encodedKey);
+                return URI.create(base + "/" + encodeSegment(bucket) + "/" + encodedKey);
             }
             URI parsed = URI.create(base);
-            String host = config.bucket() + "." + parsed.getHost();
+            String host = bucket + "." + parsed.getHost();
             String port = parsed.getPort() < 0 ? "" : ":" + parsed.getPort();
             return URI.create(parsed.getScheme() + "://" + host + port + "/" + encodedKey);
         }
         return URI.create(
                 "https://"
-                        + config.bucket()
+                        + bucket
                         + ".s3."
                         + config.region()
                         + ".amazonaws.com/"
@@ -259,7 +296,7 @@ public final class S3ArchivalStore implements ArchivalStore {
     }
 
     private static String trimSlashes(String value) {
-        String result = value;
+        String result = value == null ? "" : value;
         while (result.startsWith("/")) {
             result = result.substring(1);
         }
@@ -325,5 +362,8 @@ public final class S3ArchivalStore implements ArchivalStore {
             }
         }
         return out.toString();
+    }
+
+    private record ArchiveTarget(String bucket, String prefix) {
     }
 }

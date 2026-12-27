@@ -355,6 +355,16 @@ public final class PostgresMetadataStore implements MetadataStore {
 
     @Override
     public TaskQueueMetadata getOrCreateTaskQueue(UUID namespaceId, String name, Instant now) {
+        return getOrCreateTaskQueue(namespaceId, name, 4, now);
+    }
+
+    @Override
+    public TaskQueueMetadata getOrCreateTaskQueue(
+            UUID namespaceId, String name, int partitionCount, Instant now) {
+        if (partitionCount < 1 || partitionCount > 64) {
+            throw new StoreException.InvalidArgument(
+                    "partitionCount must be in range 1..64");
+        }
         return tx.execute(
                 status -> {
                     String sql =
@@ -362,11 +372,13 @@ public final class PostgresMetadataStore implements MetadataStore {
                                     + schema
                                     + ".task_queue_metadata (namespace_id, name, partition_count,"
                                     + " rate_limit_ops_per_sec, versioning, created_at, last_used_at)"
-                                    + " VALUES (:namespaceId, :name, 4, NULL, NULL, :createdAt, :lastUsedAt)"
+                                    + " VALUES (:namespaceId, :name, :partitionCount, NULL, NULL,"
+                                    + " :createdAt, :lastUsedAt)"
                                     + " ON CONFLICT (namespace_id, name) DO NOTHING";
                     jdbc.sql(sql)
                             .param("namespaceId", namespaceId)
                             .param("name", name)
+                            .param("partitionCount", partitionCount)
                             .param("createdAt", ts(now))
                             .param("lastUsedAt", ts(now))
                             .update();

@@ -307,6 +307,20 @@ public abstract class AbstractStorageContractTest {
                                 .lastUsedAt(t0.plusSeconds(1))
                                 .build());
         assertEquals(8, unchanged.partitionCount());
+
+        String countedQueue = "q-counted-" + UUID.randomUUID();
+        TaskQueueMetadata counted =
+                store.getOrCreateTaskQueue(namespaceId, countedQueue, 8, t0);
+        assertEquals(8, counted.partitionCount());
+        TaskQueueMetadata countedAgain =
+                store.getOrCreateTaskQueue(namespaceId, countedQueue, 16, t0.plusSeconds(1));
+        assertEquals(8, countedAgain.partitionCount());
+        assertThrows(
+                io.fuseflow.persistence.spi.StoreException.InvalidArgument.class,
+                () -> store.getOrCreateTaskQueue(namespaceId, "q-bad", 0, t0));
+        assertThrows(
+                io.fuseflow.persistence.spi.StoreException.InvalidArgument.class,
+                () -> store.getOrCreateTaskQueue(namespaceId, "q-bad", 65, t0));
     }
 
     @Test
@@ -348,7 +362,7 @@ public abstract class AbstractStorageContractTest {
         assertNotNull(created.clusterId());
         assertEquals(256, created.shardCount());
         assertEquals(1L, created.ringVersion());
-        assertEquals("5", created.schemaVersion());
+        assertEquals("6", created.schemaVersion());
 
         // A second call keeps the existing cluster and does not add another group.
         ClusterMetadata again =
@@ -1502,13 +1516,28 @@ public abstract class AbstractStorageContractTest {
         ArchivalStore store = new NoopArchivalStore();
         UUID namespaceId = UUID.randomUUID();
         UUID runId = UUID.randomUUID();
-        store.archiveHistory(namespaceId, "default", "wf", runId, "{}".getBytes());
-        store.archiveVisibility(
-                namespaceId,
-                "default",
-                "wf",
-                runId,
-                visibilityRecord(namespaceId, "wf", runId, "T", "q", WorkflowStatus.COMPLETED, now()));
-        assertTrue(store.getArchivedHistory(namespaceId, "default", "wf", runId).isEmpty());
+        assertThrows(
+                io.fuseflow.persistence.spi.ArchivalException.class,
+                () -> store.archiveHistory(
+                        namespaceId, "default", null, "wf", runId, "{}".getBytes()));
+        assertThrows(
+                io.fuseflow.persistence.spi.ArchivalException.class,
+                () -> store.archiveVisibility(
+                        namespaceId,
+                        "default",
+                        null,
+                        "wf",
+                        runId,
+                        visibilityRecord(
+                                namespaceId,
+                                "wf",
+                                runId,
+                                "T",
+                                "q",
+                                WorkflowStatus.COMPLETED,
+                                now())));
+        assertTrue(
+                store.getArchivedHistory("s3://bucket/prefix/wf/" + runId + "/history.jsonl")
+                        .isEmpty());
     }
 }

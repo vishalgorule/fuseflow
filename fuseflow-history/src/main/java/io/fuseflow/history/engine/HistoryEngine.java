@@ -55,6 +55,7 @@ import java.util.UUID;
 public final class HistoryEngine {
 
     public static final Duration DEFAULT_SHARD_LEASE_TTL = Duration.ofSeconds(20);
+    public static final Duration DEFAULT_LONG_POLL_TIMEOUT = Duration.ofSeconds(20);
 
     private final HistorySupport support;
     private final WorkflowStarter workflowStarter;
@@ -66,6 +67,7 @@ public final class HistoryEngine {
     private final SignalWorkflowHandler signals;
     private final UpdateWorkflowHandler updates;
     private final RetentionHandler retentionHandler;
+    private final Duration longPollTimeout;
     private final Clock clock;
     private final String nodeAddress;
 
@@ -132,9 +134,43 @@ public final class HistoryEngine {
             ArchivalStore archivalStore,
             Duration retentionOverride,
             Duration archiveAlertWindow) {
+        this(
+                executionStore,
+                metadataStore,
+                visibilityStore,
+                matching,
+                shardMap,
+                nodeId,
+                nodeAddress,
+                shardLeaseTtl,
+                clock,
+                archivalStore,
+                retentionOverride,
+                archiveAlertWindow,
+                DEFAULT_LONG_POLL_TIMEOUT);
+    }
+
+    public HistoryEngine(
+            ExecutionStore executionStore,
+            MetadataStore metadataStore,
+            VisibilityStore visibilityStore,
+            MatchingStub matching,
+            ShardMap shardMap,
+            String nodeId,
+            String nodeAddress,
+            Duration shardLeaseTtl,
+            Clock clock,
+            ArchivalStore archivalStore,
+            Duration retentionOverride,
+            Duration archiveAlertWindow,
+            Duration longPollTimeout) {
         Duration leaseTtl = shardLeaseTtl == null ? DEFAULT_SHARD_LEASE_TTL : shardLeaseTtl;
         Clock effectiveClock = clock == null ? Clock.systemUTC() : clock;
         this.clock = effectiveClock;
+        this.longPollTimeout =
+                longPollTimeout == null || longPollTimeout.isNegative()
+                        ? DEFAULT_LONG_POLL_TIMEOUT
+                        : longPollTimeout;
         this.nodeAddress =
                 nodeAddress == null || nodeAddress.isBlank() ? nodeId : nodeAddress;
         ShardOwnership shards = new ShardOwnership(executionStore, nodeId, leaseTtl);
@@ -149,7 +185,8 @@ public final class HistoryEngine {
                         effectiveClock,
                         retentionOverride);
         this.workflowStarter = new WorkflowStarter(metadataStore, support);
-        this.workflowQueries = new WorkflowQueryHandler(support, archivalStore);
+        this.workflowQueries =
+                new WorkflowQueryHandler(support, archivalStore, this.longPollTimeout);
         this.workflowTerminator = new TerminateWorkflowHandler(support);
         UpdateCoordinator updateCoordinator = new UpdateCoordinator();
         this.workflowTasks =
@@ -191,6 +228,17 @@ public final class HistoryEngine {
     public WorkflowHistory getHistory(
             UUID namespaceId, String workflowId, UUID runId, long fromEventId, int maxBytes) {
         return workflowQueries.history(namespaceId, workflowId, runId, fromEventId, maxBytes);
+    }
+
+    public WorkflowHistory getHistory(
+            UUID namespaceId,
+            String workflowId,
+            UUID runId,
+            long fromEventId,
+            int maxBytes,
+            boolean waitForNewEvent) {
+        return workflowQueries.history(
+                namespaceId, workflowId, runId, fromEventId, maxBytes, waitForNewEvent);
     }
 
     public WorkflowHistory getWorkflowTaskHistory(String taskToken, String nextPageToken) {
@@ -411,6 +459,11 @@ public final class HistoryEngine {
     public boolean purgeRun(
             UUID namespaceId, String workflowId, UUID runId, boolean allowOpen) {
         return retentionHandler.purge(namespaceId, workflowId, runId, allowOpen);
+    }
+
+    /** Deletes a closed run on operator request. */
+    public void deleteWorkflowExecution(UUID namespaceId, String workflowId, UUID runId) {
+        retentionHandler.deleteClosedRun(namespaceId, workflowId, runId);
     }
 
     /**

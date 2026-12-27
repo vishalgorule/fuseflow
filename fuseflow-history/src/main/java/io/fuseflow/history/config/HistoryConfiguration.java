@@ -15,7 +15,6 @@ import io.fuseflow.persistence.routing.RoutingExecutionStore;
 import io.fuseflow.persistence.spi.ArchivalStore;
 import io.fuseflow.persistence.spi.ExecutionStore;
 import io.fuseflow.persistence.spi.MetadataStore;
-import io.fuseflow.persistence.spi.NoopArchivalStore;
 import io.fuseflow.persistence.spi.ShardMap;
 import io.fuseflow.persistence.spi.VisibilityStore;
 
@@ -90,9 +89,6 @@ public class HistoryConfiguration {
             @Value("${fuseflow.archival.access-key:}") String accessKey,
             @Value("${fuseflow.archival.secret-key:}") String secretKey,
             @Value("${fuseflow.archival.path-style:true}") boolean pathStyle) {
-        if (bucket == null || bucket.isBlank()) {
-            return new NoopArchivalStore();
-        }
         return new S3ArchivalStore(
                 new S3ArchivalConfig(
                         endpoint, region, bucket, prefix, accessKey, secretKey, pathStyle));
@@ -126,6 +122,7 @@ public class HistoryConfiguration {
             @Value("${fuseflow.history.shard-lease-ttl:20s}") Duration shardLeaseTtl,
             @Value("${fuseflow.history.retention-override:PT0S}") Duration retentionOverride,
             @Value("${fuseflow.history.archive-alert-window:5m}") Duration archiveAlertWindow,
+            @Value("${fuseflow.history.long-poll-timeout:20s}") Duration longPollTimeout,
             Clock clock) {
         Duration effectiveOverride =
                 retentionOverride == null || retentionOverride.isZero()
@@ -143,7 +140,8 @@ public class HistoryConfiguration {
                 clock,
                 archivalStore,
                 effectiveOverride,
-                archiveAlertWindow);
+                archiveAlertWindow,
+                longPollTimeout);
     }
 
     @Bean(initMethod = "start", destroyMethod = "close")

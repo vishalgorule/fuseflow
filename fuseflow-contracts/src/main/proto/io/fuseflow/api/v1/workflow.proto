@@ -13,6 +13,7 @@ service WorkflowService {
   rpc DescribeWorkflowExecution(DescribeWorkflowExecutionRequest) returns (DescribeWorkflowExecutionResponse);
   rpc GetWorkflowExecutionHistory(GetWorkflowExecutionHistoryRequest) returns (GetWorkflowExecutionHistoryResponse);
   rpc TerminateWorkflowExecution(TerminateWorkflowExecutionRequest) returns (TerminateWorkflowExecutionResponse);
+  rpc DeleteWorkflowExecution(DeleteWorkflowExecutionRequest) returns (DeleteWorkflowExecutionResponse);
   rpc SignalWorkflowExecution(SignalWorkflowExecutionRequest) returns (SignalWorkflowExecutionResponse);
   rpc SignalWithStartWorkflowExecution(SignalWithStartWorkflowExecutionRequest) returns (SignalWithStartWorkflowExecutionResponse);
   rpc RequestCancelWorkflowExecution(RequestCancelWorkflowExecutionRequest) returns (RequestCancelWorkflowExecutionResponse);
@@ -138,6 +139,7 @@ message GetWorkflowExecutionHistoryRequest {
   string next_page_token = 4;
   int64 from_event_id = 5;
   int32 max_bytes = 6;
+  bool wait_for_new_event = 7;
 }
 
 message HistoryEvent {
@@ -163,6 +165,14 @@ message TerminateWorkflowExecutionRequest {
 }
 
 message TerminateWorkflowExecutionResponse {
+}
+
+message DeleteWorkflowExecutionRequest {
+  string namespace = 1;
+  WorkflowExecution execution = 2;
+}
+
+message DeleteWorkflowExecutionResponse {
 }
 
 message StickyAttributes {

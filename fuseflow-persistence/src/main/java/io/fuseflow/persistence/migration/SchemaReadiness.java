@@ -13,7 +13,7 @@ public final class SchemaReadiness {
     /**
      * Schema version expected by the current code. Keep in sync with the latest Flyway migration.
      */
-    public static final String EXPECTED_SCHEMA_VERSION = "5";
+    public static final String EXPECTED_SCHEMA_VERSION = "6";
 
     private SchemaReadiness() {
     }

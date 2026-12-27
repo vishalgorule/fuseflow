@@ -13,9 +13,9 @@ import io.fuseflow.persistence.postgres.PostgresTaskStore;
 import io.fuseflow.persistence.postgres.PostgresVisibilityStore;
 import io.fuseflow.persistence.routing.PlacementCache;
 import io.fuseflow.persistence.routing.RoutingExecutionStore;
+import io.fuseflow.persistence.spi.ArchivalStore;
 import io.fuseflow.persistence.spi.ExecutionStore;
 import io.fuseflow.persistence.spi.MetadataStore;
-import io.fuseflow.persistence.spi.NoopArchivalStore;
 import io.fuseflow.persistence.spi.ShardMap;
 import io.fuseflow.persistence.spi.TaskStore;
 import io.fuseflow.persistence.spi.VisibilityStore;
@@ -87,7 +87,9 @@ public class TestHistoryMatchingConfiguration {
             @Value("${fuseflow.matching.poller-active-window:30s}") Duration pollerActiveWindow,
             @Value("${fuseflow.matching.alert-window:60s}") Duration alertWindow,
             @Value("${fuseflow.matching.max-ready-backlog-per-partition:100000}")
-                    long maxReadyBacklogPerPartition) {
+                    long maxReadyBacklogPerPartition,
+            @Value("${fuseflow.matching.default-partition-count:4}")
+                    int defaultPartitionCount) {
         return new MatchingEngine(
                 taskStore,
                 metadataStore,
@@ -100,7 +102,8 @@ public class TestHistoryMatchingConfiguration {
                 activityDeliveryLease,
                 pollerActiveWindow,
                 alertWindow,
-                maxReadyBacklogPerPartition);
+                maxReadyBacklogPerPartition,
+                defaultPartitionCount);
     }
 
     @Bean(destroyMethod = "close")
@@ -135,12 +138,18 @@ public class TestHistoryMatchingConfiguration {
     }
 
     @Bean
+    public ArchivalStore archivalStore() {
+        return new SwitchableArchivalStore();
+    }
+
+    @Bean
     public HistoryEngine historyEngine(
             ExecutionStore executionStore,
             MetadataStore metadataStore,
             VisibilityStore visibilityStore,
             MatchingStub matchingStub,
             ShardMap shardMap,
+            ArchivalStore archivalStore,
             @Value("${fuseflow.history.node-id:history-1}") String nodeId,
             @Value("${fuseflow.history.node-address:${fuseflow.history.node-id:history-1}}")
                     String nodeAddress,
@@ -162,7 +171,7 @@ public class TestHistoryMatchingConfiguration {
                 nodeAddress,
                 shardLeaseTtl,
                 clock,
-                new NoopArchivalStore(),
+                archivalStore,
                 effectiveOverride,
                 archiveAlertWindow);
     }

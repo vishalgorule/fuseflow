@@ -88,7 +88,7 @@ public final class BackendAdminClient implements AutoCloseable {
                     InternalRpc.decode(response, HistoryCalls.RebalanceResult.class);
             return result == null || result.result() == null ? Map.of() : result.result();
         } catch (StatusRuntimeException e) {
-            return Map.of("releasedShards", 0, "liveHistoryNodes", 0);
+            throw InternalRpc.toRuntime(e);
         }
     }
 
@@ -105,7 +105,7 @@ public final class BackendAdminClient implements AutoCloseable {
                     InternalRpc.decode(response, MatchingCalls.RebalanceResult.class);
             return result == null || result.result() == null ? Map.of() : result.result();
         } catch (StatusRuntimeException e) {
-            return Map.of("releasedPartitions", 0, "liveMatchingNodes", 0);
+            throw InternalRpc.toRuntime(e);
         }
     }
 
