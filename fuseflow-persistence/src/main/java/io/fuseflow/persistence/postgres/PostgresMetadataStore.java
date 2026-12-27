@@ -2,9 +2,12 @@ package io.fuseflow.persistence.postgres;
 
 import io.fuseflow.persistence.spi.MetadataStore;
 import io.fuseflow.persistence.spi.StoreException;
+import io.fuseflow.persistence.spi.model.ArchiveIndexRecord;
 import io.fuseflow.persistence.spi.model.ClusterMetadata;
 import io.fuseflow.persistence.spi.model.Namespace;
 import io.fuseflow.persistence.spi.model.RequestIdRecord;
+import io.fuseflow.persistence.spi.model.Schedule;
+import io.fuseflow.persistence.spi.model.ScheduleRun;
 import io.fuseflow.persistence.spi.model.SearchAttribute;
 import io.fuseflow.persistence.spi.model.SearchAttribute.SearchAttributeType;
 import io.fuseflow.persistence.spi.model.ServiceNode;
@@ -201,6 +204,26 @@ public final class PostgresMetadataStore implements MetadataStore {
                     if (deleted == 0) {
                         throw new StoreException.NotFound("Namespace not found: " + namespaceId);
                     }
+                    jdbc.sql(
+                                    "DELETE FROM " + schema
+                                            + ".task_queue_metadata WHERE namespace_id = :namespaceId")
+                            .param("namespaceId", namespaceId)
+                            .update();
+                    jdbc.sql(
+                                    "DELETE FROM " + schema
+                                            + ".schedules WHERE namespace_id = :namespaceId")
+                            .param("namespaceId", namespaceId)
+                            .update();
+                    jdbc.sql(
+                                    "DELETE FROM " + schema
+                                            + ".schedule_runs WHERE namespace_id = :namespaceId")
+                            .param("namespaceId", namespaceId)
+                            .update();
+                    jdbc.sql(
+                                    "DELETE FROM " + schema
+                                            + ".archive_index WHERE namespace_id = :namespaceId")
+                            .param("namespaceId", namespaceId)
+                            .update();
                     return null;
                 });
     }
@@ -546,6 +569,370 @@ public final class PostgresMetadataStore implements MetadataStore {
                                 .query((rs, rowNum) -> mapShardPlacement(rs))
                                 .optional()
                                 .orElse(null));
+    }
+
+    @Override
+    public Schedule createSchedule(Schedule schedule) {
+        return tx.execute(
+                status -> {
+                    String sql =
+                            "INSERT INTO "
+                                    + schema
+                                    + ".schedules (namespace_id, schedule_id, spec, action, overlap_policy,"
+                                    + " catch_up_window_ms, jitter_ms, paused, next_fire_time, last_fire_time,"
+                                    + " version, created_at, updated_at)"
+                                    + " VALUES (:namespaceId, :scheduleId, CAST(:spec AS jsonb),"
+                                    + " CAST(:action AS jsonb), :overlapPolicy, :catchUpWindowMs, :jitterMs,"
+                                    + " :paused, :nextFireTime, :lastFireTime, 0, :createdAt, :updatedAt)";
+                    try {
+                        jdbc.sql(sql)
+                                .param("namespaceId", schedule.namespaceId())
+                                .param("scheduleId", schedule.scheduleId())
+                                .param("spec", schedule.specJson())
+                                .param("action", schedule.actionJson())
+                                .param("overlapPolicy", schedule.overlapPolicy())
+                                .param("catchUpWindowMs", schedule.catchUpWindowMs())
+                                .param("jitterMs", schedule.jitterMs())
+                                .param("paused", schedule.paused())
+                                .param("nextFireTime", ts(schedule.nextFireTime()))
+                                .param("lastFireTime", ts(schedule.lastFireTime()))
+                                .param("createdAt", ts(schedule.createdAt()))
+                                .param("updatedAt", ts(schedule.updatedAt()))
+                                .update();
+                    } catch (DataAccessException e) {
+                        if (PostgresSupport.isUniqueViolation(e)) {
+                            throw new StoreException.AlreadyExists(
+                                    "Schedule already exists: " + schedule.scheduleId());
+                        }
+                        throw e;
+                    }
+                    return findSchedule(schedule.namespaceId(), schedule.scheduleId());
+                });
+    }
+
+    @Override
+    public Schedule getSchedule(UUID namespaceId, String scheduleId) {
+        return tx.execute(status -> findSchedule(namespaceId, scheduleId));
+    }
+
+    @Override
+    public Schedule updateSchedule(Schedule schedule, long expectedVersion) {
+        return tx.execute(
+                status -> {
+                    String sql =
+                            "UPDATE "
+                                    + schema
+                                    + ".schedules SET spec = CAST(:spec AS jsonb),"
+                                    + " action = CAST(:action AS jsonb), overlap_policy = :overlapPolicy,"
+                                    + " catch_up_window_ms = :catchUpWindowMs, jitter_ms = :jitterMs,"
+                                    + " paused = :paused, next_fire_time = :nextFireTime,"
+                                    + " last_fire_time = :lastFireTime, updated_at = :updatedAt,"
+                                    + " version = version + 1"
+                                    + " WHERE namespace_id = :namespaceId AND schedule_id = :scheduleId"
+                                    + " AND version = :expectedVersion";
+                    int updated =
+                            jdbc.sql(sql)
+                                    .param("spec", schedule.specJson())
+                                    .param("action", schedule.actionJson())
+                                    .param("overlapPolicy", schedule.overlapPolicy())
+                                    .param("catchUpWindowMs", schedule.catchUpWindowMs())
+                                    .param("jitterMs", schedule.jitterMs())
+                                    .param("paused", schedule.paused())
+                                    .param("nextFireTime", ts(schedule.nextFireTime()))
+                                    .param("lastFireTime", ts(schedule.lastFireTime()))
+                                    .param(
+                                            "updatedAt",
+                                            ts(
+                                                    schedule.updatedAt() == null
+                                                            ? Instant.now()
+                                                            : schedule.updatedAt()))
+                                    .param("namespaceId", schedule.namespaceId())
+                                    .param("scheduleId", schedule.scheduleId())
+                                    .param("expectedVersion", expectedVersion)
+                                    .update();
+                    if (updated == 0) {
+                        Schedule current =
+                                findSchedule(schedule.namespaceId(), schedule.scheduleId());
+                        if (current == null) {
+                            throw new StoreException.NotFound(
+                                    "Schedule not found: " + schedule.scheduleId());
+                        }
+                        throw new StoreException.Conflict(
+                                "Schedule version mismatch: expected " + expectedVersion);
+                    }
+                    return findSchedule(schedule.namespaceId(), schedule.scheduleId());
+                });
+    }
+
+    @Override
+    public void updateScheduleState(
+            UUID namespaceId,
+            String scheduleId,
+            boolean paused,
+            Instant lastFireTime,
+            Instant nextFireTime) {
+        tx.execute(
+                status -> {
+                    jdbc.sql(
+                                    "UPDATE "
+                                            + schema
+                                            + ".schedules SET paused = :paused,"
+                                            + " last_fire_time = COALESCE(:lastFireTime, last_fire_time),"
+                                            + " next_fire_time = :nextFireTime, updated_at = :updatedAt"
+                                            + " WHERE namespace_id = :namespaceId AND schedule_id = :scheduleId")
+                            .param("paused", paused)
+                            .param("lastFireTime", ts(lastFireTime))
+                            .param("nextFireTime", ts(nextFireTime))
+                            .param("updatedAt", ts(Instant.now()))
+                            .param("namespaceId", namespaceId)
+                            .param("scheduleId", scheduleId)
+                            .update();
+                    return null;
+                });
+    }
+
+    @Override
+    public void deleteSchedule(UUID namespaceId, String scheduleId) {
+        tx.execute(
+                status -> {
+                    jdbc.sql(
+                                    "DELETE FROM " + schema
+                                            + ".schedules WHERE namespace_id = :namespaceId"
+                                            + " AND schedule_id = :scheduleId")
+                            .param("namespaceId", namespaceId)
+                            .param("scheduleId", scheduleId)
+                            .update();
+                    return null;
+                });
+    }
+
+    @Override
+    public List<Schedule> listSchedules(UUID namespaceId) {
+        return tx.execute(
+                status ->
+                        jdbc.sql(
+                                        "SELECT * FROM " + schema
+                                                + ".schedules WHERE namespace_id = :namespaceId"
+                                                + " ORDER BY schedule_id")
+                                .param("namespaceId", namespaceId)
+                                .query((rs, rowNum) -> mapSchedule(rs))
+                                .list());
+    }
+
+    @Override
+    public int countSchedules(UUID namespaceId) {
+        return tx.execute(
+                status ->
+                        jdbc.sql(
+                                        "SELECT count(*) FROM " + schema
+                                                + ".schedules WHERE namespace_id = :namespaceId")
+                                .param("namespaceId", namespaceId)
+                                .query(Integer.class)
+                                .single());
+    }
+
+    @Override
+    public void addScheduleRun(ScheduleRun run) {
+        tx.execute(
+                status -> {
+                    jdbc.sql(
+                                    "INSERT INTO "
+                                            + schema
+                                            + ".schedule_runs (namespace_id, schedule_id, fire_time, fire_key,"
+                                            + " workflow_id, run_id, outcome, message, created_at)"
+                                            + " VALUES (:namespaceId, :scheduleId, :fireTime, :fireKey,"
+                                            + " :workflowId, :runId, :outcome, :message, :createdAt)"
+                                            + " ON CONFLICT (namespace_id, schedule_id, fire_key) DO NOTHING")
+                            .param("namespaceId", run.namespaceId())
+                            .param("scheduleId", run.scheduleId())
+                            .param("fireTime", ts(run.fireTime()))
+                            .param("fireKey", run.fireKey())
+                            .param("workflowId", run.workflowId())
+                            .param("runId", run.runId())
+                            .param("outcome", run.outcome())
+                            .param("message", run.message())
+                            .param(
+                                    "createdAt",
+                                    ts(run.createdAt() == null ? Instant.now() : run.createdAt()))
+                            .update();
+                    return null;
+                });
+    }
+
+    @Override
+    public List<ScheduleRun> listScheduleRuns(
+            UUID namespaceId, String scheduleId, int limit) {
+        int safeLimit = Math.max(1, Math.min(limit, 500));
+        return tx.execute(
+                status ->
+                        jdbc.sql(
+                                        "SELECT * FROM " + schema
+                                                + ".schedule_runs WHERE namespace_id = :namespaceId"
+                                                + " AND schedule_id = :scheduleId"
+                                                + " ORDER BY created_at DESC, run_seq DESC LIMIT :limit")
+                                .param("namespaceId", namespaceId)
+                                .param("scheduleId", scheduleId)
+                                .param("limit", safeLimit)
+                                .query((rs, rowNum) -> mapScheduleRun(rs))
+                                .list());
+    }
+
+    @Override
+    public ScheduleRun getScheduleRun(UUID namespaceId, String scheduleId, String fireKey) {
+        return tx.execute(
+                status ->
+                        jdbc.sql(
+                                        "SELECT * FROM " + schema
+                                                + ".schedule_runs WHERE namespace_id = :namespaceId"
+                                                + " AND schedule_id = :scheduleId AND fire_key = :fireKey")
+                                .param("namespaceId", namespaceId)
+                                .param("scheduleId", scheduleId)
+                                .param("fireKey", fireKey)
+                                .query((rs, rowNum) -> mapScheduleRun(rs))
+                                .optional()
+                                .orElse(null));
+    }
+
+    @Override
+    public void deleteScheduleRuns(UUID namespaceId, String scheduleId) {
+        tx.execute(
+                status -> {
+                    jdbc.sql(
+                                    "DELETE FROM " + schema
+                                            + ".schedule_runs WHERE namespace_id = :namespaceId"
+                                            + " AND schedule_id = :scheduleId")
+                            .param("namespaceId", namespaceId)
+                            .param("scheduleId", scheduleId)
+                            .update();
+                    return null;
+                });
+    }
+
+    @Override
+    public void putArchiveIndex(ArchiveIndexRecord record) {
+        tx.execute(
+                status -> {
+                    jdbc.sql(
+                                    "INSERT INTO "
+                                            + schema
+                                            + ".archive_index (namespace_id, workflow_id, run_id,"
+                                            + " namespace_name, history_uri, visibility_uri, archived_at)"
+                                            + " VALUES (:namespaceId, :workflowId, :runId, :namespaceName,"
+                                            + " :historyUri, :visibilityUri, :archivedAt)"
+                                            + " ON CONFLICT (namespace_id, workflow_id, run_id) DO UPDATE SET"
+                                            + " namespace_name = EXCLUDED.namespace_name,"
+                                            + " history_uri = EXCLUDED.history_uri,"
+                                            + " visibility_uri = EXCLUDED.visibility_uri,"
+                                            + " archived_at = EXCLUDED.archived_at")
+                            .param("namespaceId", record.namespaceId())
+                            .param("workflowId", record.workflowId())
+                            .param("runId", record.runId())
+                            .param("namespaceName", record.namespaceName())
+                            .param("historyUri", record.historyUri())
+                            .param("visibilityUri", record.visibilityUri())
+                            .param("archivedAt", ts(record.archivedAt()))
+                            .update();
+                    return null;
+                });
+    }
+
+    @Override
+    public ArchiveIndexRecord getArchiveIndex(UUID namespaceId, String workflowId, UUID runId) {
+        return tx.execute(
+                status ->
+                        jdbc.sql(
+                                        "SELECT * FROM " + schema
+                                                + ".archive_index WHERE namespace_id = :namespaceId"
+                                                + " AND workflow_id = :workflowId AND run_id = :runId")
+                                .param("namespaceId", namespaceId)
+                                .param("workflowId", workflowId)
+                                .param("runId", runId)
+                                .query((rs, rowNum) -> mapArchiveIndex(rs))
+                                .optional()
+                                .orElse(null));
+    }
+
+    @Override
+    public ArchiveIndexRecord getLatestArchiveIndex(UUID namespaceId, String workflowId) {
+        return tx.execute(
+                status ->
+                        jdbc.sql(
+                                        "SELECT * FROM " + schema
+                                                + ".archive_index WHERE namespace_id = :namespaceId"
+                                                + " AND workflow_id = :workflowId"
+                                                + " ORDER BY archived_at DESC, run_id DESC LIMIT 1")
+                                .param("namespaceId", namespaceId)
+                                .param("workflowId", workflowId)
+                                .query((rs, rowNum) -> mapArchiveIndex(rs))
+                                .optional()
+                                .orElse(null));
+    }
+
+    @Override
+    public void deleteTaskQueues(UUID namespaceId) {
+        tx.execute(
+                status -> {
+                    jdbc.sql(
+                                    "DELETE FROM " + schema
+                                            + ".task_queue_metadata WHERE namespace_id = :namespaceId")
+                            .param("namespaceId", namespaceId)
+                            .update();
+                    return null;
+                });
+    }
+
+    private static Schedule mapSchedule(ResultSet rs) throws SQLException {
+        return Schedule.builder()
+                .namespaceId(uuid(rs, "namespace_id"))
+                .scheduleId(rs.getString("schedule_id"))
+                .specJson(rs.getString("spec"))
+                .actionJson(rs.getString("action"))
+                .overlapPolicy(rs.getString("overlap_policy"))
+                .catchUpWindowMs(rs.getLong("catch_up_window_ms"))
+                .jitterMs(rs.getLong("jitter_ms"))
+                .paused(rs.getBoolean("paused"))
+                .nextFireTime(instant(rs, "next_fire_time"))
+                .lastFireTime(instant(rs, "last_fire_time"))
+                .version(rs.getLong("version"))
+                .createdAt(instant(rs, "created_at"))
+                .updatedAt(instant(rs, "updated_at"))
+                .build();
+    }
+
+    private static ScheduleRun mapScheduleRun(ResultSet rs) throws SQLException {
+        return new ScheduleRun(
+                uuid(rs, "namespace_id"),
+                rs.getString("schedule_id"),
+                instant(rs, "fire_time"),
+                rs.getString("fire_key"),
+                rs.getString("workflow_id"),
+                uuid(rs, "run_id"),
+                rs.getString("outcome"),
+                rs.getString("message"),
+                instant(rs, "created_at"));
+    }
+
+    private static ArchiveIndexRecord mapArchiveIndex(ResultSet rs) throws SQLException {
+        return new ArchiveIndexRecord(
+                uuid(rs, "namespace_id"),
+                rs.getString("workflow_id"),
+                uuid(rs, "run_id"),
+                rs.getString("namespace_name"),
+                rs.getString("history_uri"),
+                rs.getString("visibility_uri"),
+                instant(rs, "archived_at"));
+    }
+
+    private Schedule findSchedule(UUID namespaceId, String scheduleId) {
+        return jdbc.sql(
+                        "SELECT * FROM " + schema
+                                + ".schedules WHERE namespace_id = :namespaceId"
+                                + " AND schedule_id = :scheduleId")
+                .param("namespaceId", namespaceId)
+                .param("scheduleId", scheduleId)
+                .query((rs, rowNum) -> mapSchedule(rs))
+                .optional()
+                .orElse(null);
     }
 
     private static ClusterMetadata mapClusterMetadata(ResultSet rs) throws SQLException {

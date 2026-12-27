@@ -15,6 +15,7 @@ public class HistoryException extends RuntimeException {
         UNAVAILABLE,
         OWNER_MISMATCH,
         NONDETERMINISTIC,
+        PERMISSION_DENIED,
         UNIMPLEMENTED
     }
 

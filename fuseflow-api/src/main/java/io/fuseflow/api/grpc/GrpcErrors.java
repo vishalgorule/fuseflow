@@ -73,6 +73,7 @@ final class GrpcErrors {
             case DEADLINE_EXCEEDED -> Status.DEADLINE_EXCEEDED;
             case UNAVAILABLE, OWNER_MISMATCH -> Status.UNAVAILABLE;
             case NONDETERMINISTIC -> Status.FAILED_PRECONDITION;
+            case PERMISSION_DENIED -> Status.PERMISSION_DENIED;
             case UNIMPLEMENTED -> Status.UNIMPLEMENTED;
         };
     }

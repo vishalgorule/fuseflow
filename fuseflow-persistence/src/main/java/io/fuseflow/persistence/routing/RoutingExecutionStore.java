@@ -105,6 +105,19 @@ public final class RoutingExecutionStore implements ExecutionStore {
     }
 
     @Override
+    public List<ShardState> listShardStates() {
+        Map<Integer, ShardState> states = new HashMap<>();
+        for (ExecutionStore store : groupStores.values()) {
+            for (ShardState state : store.listShardStates()) {
+                states.put(state.shardId(), state);
+            }
+        }
+        List<ShardState> result = new ArrayList<>(states.values());
+        result.sort(java.util.Comparator.comparingInt(ShardState::shardId));
+        return result;
+    }
+
+    @Override
     public CurrentExecution getCurrentExecution(int shardId, UUID namespaceId, String workflowId) {
         return storeFor(shardId).getCurrentExecution(shardId, namespaceId, workflowId);
     }

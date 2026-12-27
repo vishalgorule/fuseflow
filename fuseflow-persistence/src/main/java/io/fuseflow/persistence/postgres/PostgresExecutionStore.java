@@ -258,6 +258,15 @@ public final class PostgresExecutionStore implements ExecutionStore {
     }
 
     @Override
+    public List<ShardState> listShardStates() {
+        return tx.execute(
+                status ->
+                        jdbc.sql("SELECT * FROM " + schema + ".shard_states ORDER BY shard_id")
+                                .query((rs, rowNum) -> mapShardState(rs))
+                                .list());
+    }
+
+    @Override
     public CurrentExecution getCurrentExecution(int shardId, UUID namespaceId, String workflowId) {
         return tx.execute(status -> findCurrent(shardId, namespaceId, workflowId, false));
     }
@@ -471,7 +480,8 @@ public final class PostgresExecutionStore implements ExecutionStore {
                                     + " db_record_version = :recordVersion, status = :status,"
                                     + " close_time = :closeTime,"
                                     + " search_attributes = COALESCE(CAST(:searchAttributes AS jsonb),"
-                                    + " search_attributes)"
+                                    + " search_attributes),"
+                                    + " retention_days = COALESCE(:retentionDays, retention_days)"
                                     + " WHERE shard_id = :shardId AND namespace_id = :namespaceId"
                                     + " AND workflow_id = :workflowId AND run_id = :runId";
                     jdbc.sql(updateSql)
@@ -480,6 +490,7 @@ public final class PostgresExecutionStore implements ExecutionStore {
                             .param("status", newStatus.name())
                             .param("closeTime", ts(newCloseTime))
                             .param("searchAttributes", request.searchAttributesJson(), Types.VARCHAR)
+                            .param("retentionDays", request.retentionDays(), Types.INTEGER)
                             .param("shardId", request.shardId())
                             .param("namespaceId", request.namespaceId())
                             .param("workflowId", request.workflowId())
@@ -709,6 +720,15 @@ public final class PostgresExecutionStore implements ExecutionStore {
                                                 + ".shard_tasks WHERE shard_id = :shardId AND run_id = :runId"
                                                 + " AND state IN ('DONE', 'FAILED')")
                                 .param("shardId", shardId)
+                                .param("runId", runId)
+                                .update();
+                        jdbc.sql(
+                                        "DELETE FROM "
+                                                + metadataSchema
+                                                + ".request_id_records WHERE namespace_id = :namespaceId"
+                                                + " AND workflow_id = :workflowId AND run_id = :runId")
+                                .param("namespaceId", namespaceId)
+                                .param("workflowId", workflowId)
                                 .param("runId", runId)
                                 .update();
                     } else {

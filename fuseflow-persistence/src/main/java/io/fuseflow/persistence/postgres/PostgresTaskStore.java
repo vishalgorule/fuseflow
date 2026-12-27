@@ -403,6 +403,35 @@ public final class PostgresTaskStore implements TaskStore {
     }
 
     @Override
+    public List<Partition> listAllPartitions() {
+        return tx.execute(
+                status ->
+                        jdbc.sql(
+                                        "SELECT * FROM " + schema
+                                                + ".queue_partitions ORDER BY namespace_id, queue_name,"
+                                                + " partition_key")
+                                .query((rs, rowNum) -> mapPartition(rs))
+                                .list());
+    }
+
+    @Override
+    public int deleteNamespace(UUID namespaceId) {
+        return tx.execute(
+                status -> {
+                    jdbc.sql(
+                                    "DELETE FROM " + schema
+                                            + ".matching_tasks WHERE namespace_id = :namespaceId")
+                            .param("namespaceId", namespaceId)
+                            .update();
+                    return jdbc.sql(
+                                    "DELETE FROM " + schema
+                                            + ".queue_partitions WHERE namespace_id = :namespaceId")
+                            .param("namespaceId", namespaceId)
+                            .update();
+                });
+    }
+
+    @Override
     public boolean deletePartition(
             UUID namespaceId, String queueName, String partitionKey, long rangeId) {
         return tx.execute(

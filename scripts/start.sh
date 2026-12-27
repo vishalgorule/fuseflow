@@ -1,12 +1,15 @@
 #!/usr/bin/env bash
-# Start PostgreSQL, apply migrations, and start the dev backend (API, history, matching).
+# Start PostgreSQL, apply migrations, and start the dev backend (API, history, matching)
+# and the internal worker that runs system schedules and rebalancing.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 RUN_DIR="$ROOT/.run"
-API_JAR="$ROOT/fuseflow-api/target/fuseflow-api-0.0.1-SNAPSHOT.jar"
+API_JAR="$ROOT/fuseflow-api/target/fuseflow-api-0.0.1-SNAPSHOT-exec.jar"
+INTERNAL_WORKER_JAR="$ROOT/fuseflow-internal-worker/target/fuseflow-internal-worker-0.0.1-SNAPSHOT.jar"
 API_URL="${FUSEFLOW_API_URL:-http://localhost:8080}"
 HEALTH_URL="${FUSEFLOW_HEALTH_URL:-http://localhost:8081}"
+INTERNAL_WORKER_HEALTH_URL="${FUSEFLOW_INTERNAL_WORKER_HEALTH_URL:-http://localhost:8082}"
 BUILD=1
 
 for arg in "$@"; do
@@ -71,49 +74,95 @@ wait_for_backend() {
     return 1
 }
 
+BACKEND_RUNNING=0
 if [[ -f "$RUN_DIR/backend.pid" ]]; then
     PID="$(cat "$RUN_DIR/backend.pid")"
     if kill -0 "$PID" 2>/dev/null; then
         if wait_for_backend "$PID"; then
             echo "==> Backend already running (pid $PID) at $API_URL"
-            exit 0
+            BACKEND_RUNNING=1
+        else
+            echo "Backend process $PID is alive but not ready. Last log lines:" >&2
+            tail -n 40 "$RUN_DIR/backend.log" >&2 || true
+            exit 1
         fi
-        echo "Backend process $PID is alive but not ready. Last log lines:" >&2
+    else
+        rm -f "$RUN_DIR/backend.pid"
+    fi
+fi
+
+if [[ "$BACKEND_RUNNING" != "1" ]]; then
+    for port in 8080 8081 9090; do
+        if command -v lsof >/dev/null 2>&1 \
+            && lsof -nP -iTCP:"$port" -sTCP:LISTEN >/dev/null 2>&1; then
+            echo "Port $port is already in use. Stop that process or run scripts/stop.sh." >&2
+            exit 1
+        fi
+    done
+
+    if [[ "$BUILD" == "1" || ! -f "$API_JAR" || ! -f "$INTERNAL_WORKER_JAR" ]]; then
+        echo "==> Building backend and internal worker jars"
+        ./mvnw -q -pl fuseflow-api,fuseflow-internal-worker -am -DskipTests package
+    fi
+
+    echo "==> Starting backend (API, history, matching) in dev mode"
+    (
+        cd "$ROOT"
+        nohup java -jar "$API_JAR" --spring.profiles.active=dev \
+            > "$RUN_DIR/backend.log" 2>&1 &
+        echo $! > "$RUN_DIR/backend.pid"
+    )
+    PID="$(cat "$RUN_DIR/backend.pid")"
+
+    if ! wait_for_backend "$PID"; then
+        echo "Backend did not become ready. Last log lines:" >&2
         tail -n 40 "$RUN_DIR/backend.log" >&2 || true
         exit 1
     fi
-    rm -f "$RUN_DIR/backend.pid"
 fi
 
-for port in 8080 8081 9090; do
+if [[ -f "$RUN_DIR/internal-worker.pid" ]]; then
+    IW_PID="$(cat "$RUN_DIR/internal-worker.pid")"
+    if ! kill -0 "$IW_PID" 2>/dev/null; then
+        rm -f "$RUN_DIR/internal-worker.pid"
+    fi
+fi
+
+if [[ ! -f "$RUN_DIR/internal-worker.pid" ]]; then
     if command -v lsof >/dev/null 2>&1 \
-        && lsof -nP -iTCP:"$port" -sTCP:LISTEN >/dev/null 2>&1; then
-        echo "Port $port is already in use. Stop that process or run scripts/stop.sh." >&2
+        && lsof -nP -iTCP:8082 -sTCP:LISTEN >/dev/null 2>&1; then
+        echo "Port 8082 is already in use. Stop that process or run scripts/stop.sh." >&2
         exit 1
     fi
-done
-
-if [[ "$BUILD" == "1" || ! -f "$API_JAR" ]]; then
-    echo "==> Building backend jar"
-    ./mvnw -q -pl fuseflow-api -am -DskipTests package
-fi
-
-echo "==> Starting backend (API, history, matching) in dev mode"
-(
-    cd "$ROOT"
-    nohup java -jar "$API_JAR" --spring.profiles.active=dev \
-        > "$RUN_DIR/backend.log" 2>&1 &
-    echo $! > "$RUN_DIR/backend.pid"
-)
-PID="$(cat "$RUN_DIR/backend.pid")"
-
-if ! wait_for_backend "$PID"; then
-    echo "Backend did not become ready. Last log lines:" >&2
-    tail -n 40 "$RUN_DIR/backend.log" >&2 || true
-    exit 1
+    echo "==> Starting internal worker"
+    (
+        cd "$ROOT"
+        nohup java -jar "$INTERNAL_WORKER_JAR" \
+            > "$RUN_DIR/internal-worker.log" 2>&1 &
+        echo $! > "$RUN_DIR/internal-worker.pid"
+    )
+    IW_PID="$(cat "$RUN_DIR/internal-worker.pid")"
+    IW_READY=0
+    for _ in $(seq 1 60); do
+        if curl -fsS "$INTERNAL_WORKER_HEALTH_URL/readyz" >/dev/null 2>&1; then
+            IW_READY=1
+            break
+        fi
+        if ! kill -0 "$IW_PID" 2>/dev/null; then
+            break
+        fi
+        sleep 1
+    done
+    if [[ "$IW_READY" != "1" ]]; then
+        echo "Internal worker did not become ready. Last log lines:" >&2
+        tail -n 40 "$RUN_DIR/internal-worker.log" >&2 || true
+        exit 1
+    fi
 fi
 
 echo "==> Backend is ready"
-echo "    API:    $API_URL"
-echo "    Health: $HEALTH_URL/readyz"
-echo "    Log:    $RUN_DIR/backend.log"
+echo "    API:            $API_URL"
+echo "    Health:         $HEALTH_URL/readyz"
+echo "    Internal worker:$INTERNAL_WORKER_HEALTH_URL/readyz"
+echo "    Log:            $RUN_DIR/backend.log"
+echo "    Internal log:   $RUN_DIR/internal-worker.log"

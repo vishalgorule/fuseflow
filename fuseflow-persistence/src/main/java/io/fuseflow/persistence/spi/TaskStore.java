@@ -91,6 +91,16 @@ public interface TaskStore {
     List<Partition> listPartitions(UUID namespaceId, String queueName);
 
     /**
+     * Lists all partition ownership rows, used by the rebalance coordinator.
+     */
+    List<Partition> listAllPartitions();
+
+    /**
+     * Deletes all partition and task rows for a namespace (namespace deletion).
+     */
+    int deleteNamespace(UUID namespaceId);
+
+    /**
      * Deletes an idle sticky partition and its backlog. Fenced by the partition range id.
      */
     boolean deletePartition(

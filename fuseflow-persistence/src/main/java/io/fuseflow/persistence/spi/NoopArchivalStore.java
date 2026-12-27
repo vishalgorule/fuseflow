@@ -11,17 +11,28 @@ import java.util.UUID;
 public final class NoopArchivalStore implements ArchivalStore {
 
     @Override
-    public void archiveHistory(
-            UUID namespaceId, String workflowId, UUID runId, byte[] historyJsonl) {
+    public String archiveHistory(
+            UUID namespaceId,
+            String namespaceName,
+            String workflowId,
+            UUID runId,
+            byte[] historyJsonl) {
+        return "noop://" + namespaceName + "/" + workflowId + "/" + runId + "/history.jsonl";
     }
 
     @Override
-    public void archiveVisibility(
-            UUID namespaceId, String workflowId, UUID runId, VisibilityRecord record) {
+    public String archiveVisibility(
+            UUID namespaceId,
+            String namespaceName,
+            String workflowId,
+            UUID runId,
+            VisibilityRecord record) {
+        return "noop://" + namespaceName + "/" + workflowId + "/" + runId + "/visibility.json";
     }
 
     @Override
-    public Optional<byte[]> getArchivedHistory(UUID namespaceId, String workflowId, UUID runId) {
+    public Optional<byte[]> getArchivedHistory(
+            UUID namespaceId, String namespaceName, String workflowId, UUID runId) {
         return Optional.empty();
     }
 }

@@ -17,6 +17,7 @@ import io.fuseflow.sdk.workflow.WorkflowContext;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -67,6 +68,88 @@ class LiveWorkflowTest {
             result.put("count", all.size());
             return result;
         }
+    }
+
+    @WorkflowInterface
+    public interface WaitWorkflow {
+        @WorkflowMethod
+        Map<String, Object> run(Map<String, Object> input);
+    }
+
+    public static final class WaitWorkflowImpl implements WaitWorkflow {
+        @Override
+        public Map<String, Object> run(Map<String, Object> input) {
+            WorkflowContext context = WorkflowContext.current();
+            Map<String, Object> result = new LinkedHashMap<>();
+            Object timeout = context.awaitSignal("command", Duration.ofSeconds(1));
+            context.executeActivity("PaymentActivity", Map.of("step", 1));
+            result.put("first", timeout == null ? "timeout" : "signal");
+            Object signal = context.awaitSignal("command", Duration.ofSeconds(1));
+            context.executeActivity("OrderActivity", Map.of("step", 2));
+            result.put("second", signal == null ? "timeout" : "signal");
+            return result;
+        }
+    }
+
+    @Test
+    void fullReplayRespectsTimerAndSignalEventOrder() {
+        UUID runId = UUID.randomUUID();
+        LiveWorkflow live =
+                new LiveWorkflow(
+                        runId,
+                        "wait-1",
+                        "WaitWorkflow",
+                        WaitWorkflowImpl.class,
+                        List.of(
+                                new ReplayEvent(
+                                        1,
+                                        "WorkflowExecutionStarted",
+                                        Map.of("workflowId", "wait-1", "input", Map.of())),
+                                new ReplayEvent(2, "WorkflowTaskScheduled", Map.of()),
+                                new ReplayEvent(3, "WorkflowTaskStarted", Map.of()),
+                                new ReplayEvent(4, "WorkflowTaskCompleted", Map.of()),
+                                new ReplayEvent(5, "TimerStarted", Map.of("timerId", "timer-1")),
+                                new ReplayEvent(6, "TimerFired", Map.of("timerId", "timer-1")),
+                                new ReplayEvent(
+                                        7,
+                                        "ActivityTaskScheduled",
+                                        Map.of(
+                                                "activityId", "act-1",
+                                                "activityType", "PaymentActivity",
+                                                "input", Map.of("step", 1))),
+                                new ReplayEvent(
+                                        8,
+                                        "ActivityTaskCompleted",
+                                        Map.of("scheduledEventId", 7, "result", Map.of())),
+                                new ReplayEvent(9, "TimerStarted", Map.of("timerId", "timer-2")),
+                                new ReplayEvent(
+                                        10,
+                                        "WorkflowExecutionSignaled",
+                                        Map.of(
+                                                "signalName", "command",
+                                                "input", Map.of("type", "trigger"))),
+                                new ReplayEvent(11, "TimerCanceled", Map.of("timerId", "timer-2")),
+                                new ReplayEvent(
+                                        12,
+                                        "ActivityTaskScheduled",
+                                        Map.of(
+                                                "activityId", "act-2",
+                                                "activityType", "OrderActivity",
+                                                "input", Map.of("step", 2))),
+                                new ReplayEvent(
+                                        13,
+                                        "ActivityTaskCompleted",
+                                        Map.of("scheduledEventId", 12, "result", Map.of())),
+                                new ReplayEvent(14, "WorkflowTaskScheduled", Map.of()),
+                                new ReplayEvent(15, "WorkflowTaskStarted", Map.of())));
+        List<ReplayCommand> commands = live.startTask();
+        assertEquals(1, commands.size());
+        assertEquals("CompleteWorkflowExecution", commands.get(0).commandType());
+        @SuppressWarnings("unchecked")
+        Map<String, Object> result =
+                (Map<String, Object>) commands.get(0).attributes().get("result");
+        assertEquals("timeout", result.get("first"));
+        assertEquals("signal", result.get("second"));
     }
 
     @Test

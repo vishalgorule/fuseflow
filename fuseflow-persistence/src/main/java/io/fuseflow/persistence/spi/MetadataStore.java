@@ -1,8 +1,11 @@
 package io.fuseflow.persistence.spi;
 
+import io.fuseflow.persistence.spi.model.ArchiveIndexRecord;
 import io.fuseflow.persistence.spi.model.ClusterMetadata;
 import io.fuseflow.persistence.spi.model.Namespace;
 import io.fuseflow.persistence.spi.model.RequestIdRecord;
+import io.fuseflow.persistence.spi.model.Schedule;
+import io.fuseflow.persistence.spi.model.ScheduleRun;
 import io.fuseflow.persistence.spi.model.SearchAttribute;
 import io.fuseflow.persistence.spi.model.ServiceNode;
 import io.fuseflow.persistence.spi.model.ShardGroup;
@@ -87,4 +90,48 @@ public interface MetadataStore {
     List<ShardPlacement> listShardPlacements();
 
     ShardPlacement getShardPlacement(int shardId);
+
+    Schedule createSchedule(Schedule schedule);
+
+    Schedule getSchedule(UUID namespaceId, String scheduleId);
+
+    /**
+     * Conditional update by version. Fails with {@link StoreException.Conflict} on mismatch.
+     */
+    Schedule updateSchedule(Schedule schedule, long expectedVersion);
+
+    /**
+     * Updates only the firing state fields without changing the definition version.
+     */
+    void updateScheduleState(
+            UUID namespaceId,
+            String scheduleId,
+            boolean paused,
+            Instant lastFireTime,
+            Instant nextFireTime);
+
+    void deleteSchedule(UUID namespaceId, String scheduleId);
+
+    List<Schedule> listSchedules(UUID namespaceId);
+
+    int countSchedules(UUID namespaceId);
+
+    /**
+     * Idempotent by (namespace, schedule, fireKey). An existing run record is kept.
+     */
+    void addScheduleRun(ScheduleRun run);
+
+    List<ScheduleRun> listScheduleRuns(UUID namespaceId, String scheduleId, int limit);
+
+    ScheduleRun getScheduleRun(UUID namespaceId, String scheduleId, String fireKey);
+
+    void deleteScheduleRuns(UUID namespaceId, String scheduleId);
+
+    void putArchiveIndex(ArchiveIndexRecord record);
+
+    ArchiveIndexRecord getArchiveIndex(UUID namespaceId, String workflowId, UUID runId);
+
+    ArchiveIndexRecord getLatestArchiveIndex(UUID namespaceId, String workflowId);
+
+    void deleteTaskQueues(UUID namespaceId);
 }

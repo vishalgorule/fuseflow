@@ -275,6 +275,24 @@ public final class PostgresVisibilityStore implements VisibilityStore {
                 });
     }
 
+    @Override
+    public void deleteNamespace(UUID namespaceId) {
+        tx.execute(
+                status -> {
+                    jdbc.sql(
+                                    "DELETE FROM " + schema
+                                            + ".visibility_attributes WHERE namespace_id = :namespaceId")
+                            .param("namespaceId", namespaceId)
+                            .update();
+                    jdbc.sql(
+                                    "DELETE FROM " + schema
+                                            + ".visibility WHERE namespace_id = :namespaceId")
+                            .param("namespaceId", namespaceId)
+                            .update();
+                    return null;
+                });
+    }
+
     private JdbcClient.StatementSpec bindVisibilityRecord(
             JdbcClient.StatementSpec spec, VisibilityRecord record) {
         return spec.param("namespaceId", record.namespaceId())

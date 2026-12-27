@@ -2,20 +2,26 @@ package io.fuseflow.history.engine;
 
 import io.fuseflow.history.error.HistoryException;
 import io.fuseflow.history.error.HistoryException.Code;
+import io.fuseflow.history.json.Json;
 import io.fuseflow.history.matching.QueryTaskRequest;
 import io.fuseflow.history.model.QueryWorkflowResult;
 import io.fuseflow.history.model.WorkflowDescription;
 import io.fuseflow.history.model.WorkflowHistory;
+import io.fuseflow.persistence.spi.ArchivalStore;
+import io.fuseflow.persistence.spi.model.ArchiveIndexRecord;
 import io.fuseflow.persistence.spi.model.MatchingTask;
 import io.fuseflow.persistence.spi.model.MatchingTask.MatchingTaskKind;
 import io.fuseflow.persistence.spi.model.WorkflowStatus;
 import io.fuseflow.persistence.spi.model.ExecutionRecord;
 import io.fuseflow.persistence.spi.model.HistoryEvent;
 
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
@@ -31,10 +37,12 @@ final class WorkflowQueryHandler {
     private static final int DEFAULT_HISTORY_PAGE_BYTES = 1_000_000;
 
     private final HistorySupport support;
+    private final ArchivalStore archivalStore;
     private final Map<String, PendingQuery> pendingQueries = new ConcurrentHashMap<>();
 
-    WorkflowQueryHandler(HistorySupport support) {
+    WorkflowQueryHandler(HistorySupport support, ArchivalStore archivalStore) {
         this.support = support;
+        this.archivalStore = archivalStore;
     }
 
     WorkflowDescription describe(UUID namespaceId, String workflowId, UUID runId) {
@@ -271,29 +279,112 @@ final class WorkflowQueryHandler {
         if (fromEventId < 0) {
             throw new HistoryException(Code.INVALID_ARGUMENT, "fromEventId must not be negative");
         }
-        int shardId = support.shardIdFor(namespaceId, workflowId);
-        UUID effectiveRunId = support.resolveRunId(shardId, namespaceId, workflowId, runId);
-        LoadedExecution loaded = support.load(shardId, namespaceId, workflowId, effectiveRunId);
-        long historyLength = Math.max(0, loaded.execution().nextEventId() - 1);
+        try {
+            int shardId = support.shardIdFor(namespaceId, workflowId);
+            UUID effectiveRunId = support.resolveRunId(shardId, namespaceId, workflowId, runId);
+            LoadedExecution loaded = support.load(shardId, namespaceId, workflowId, effectiveRunId);
+            long historyLength = Math.max(0, loaded.execution().nextEventId() - 1);
+            long from = fromEventId <= 0 ? 1 : fromEventId;
+            int bytes = maxBytes <= 0 ? DEFAULT_HISTORY_PAGE_BYTES : maxBytes;
+            List<HistoryEvent> events =
+                    support.executionStore()
+                            .getHistory(
+                                    shardId,
+                                    namespaceId,
+                                    workflowId,
+                                    effectiveRunId,
+                                    from,
+                                    historyLength,
+                                    bytes);
+            boolean truncated = false;
+            if (events.size() > MAX_HISTORY_PAGE_EVENTS) {
+                events = new ArrayList<>(events.subList(0, MAX_HISTORY_PAGE_EVENTS));
+                truncated = true;
+            }
+            String nextPageToken = null;
+            if (!events.isEmpty()) {
+                long lastId = events.get(events.size() - 1).eventId();
+                if (truncated || lastId < historyLength) {
+                    nextPageToken = String.valueOf(lastId + 1);
+                }
+            }
+            return new WorkflowHistory(List.copyOf(events), nextPageToken);
+        } catch (HistoryException e) {
+            if (e.code() != Code.NOT_FOUND || archivalStore == null) {
+                throw e;
+            }
+            if (runId == null) {
+                ArchiveIndexRecord latest =
+                        support.metadataStore().getLatestArchiveIndex(namespaceId, workflowId);
+                if (latest == null) {
+                    throw e;
+                }
+                return archivedHistory(
+                        namespaceId, workflowId, latest.runId(), fromEventId, maxBytes);
+            }
+            return archivedHistory(namespaceId, workflowId, runId, fromEventId, maxBytes);
+        }
+    }
+
+    private WorkflowHistory archivedHistory(
+            UUID namespaceId,
+            String workflowId,
+            UUID runId,
+            long fromEventId,
+            int maxBytes) {
+        ArchiveIndexRecord record =
+                support.metadataStore().getArchiveIndex(namespaceId, workflowId, runId);
+        if (record == null) {
+            throw new HistoryException(
+                    Code.NOT_FOUND, "Run not found: " + workflowId + "/" + runId);
+        }
+        Optional<byte[]> archived =
+                archivalStore.getArchivedHistory(
+                        namespaceId, record.namespaceName(), workflowId, runId);
+        if (archived.isEmpty()) {
+            throw new HistoryException(
+                    Code.NOT_FOUND, "Archived run not found: " + workflowId + "/" + runId);
+        }
+        String content = new String(archived.get(), StandardCharsets.UTF_8);
         long from = fromEventId <= 0 ? 1 : fromEventId;
-        int bytes = maxBytes <= 0 ? DEFAULT_HISTORY_PAGE_BYTES : maxBytes;
-        List<HistoryEvent> events =
-                support.executionStore()
-                        .getHistory(
-                                shardId, namespaceId, workflowId, effectiveRunId, from, historyLength, bytes);
-        boolean truncated = false;
-        if (events.size() > MAX_HISTORY_PAGE_EVENTS) {
-            events = new ArrayList<>(events.subList(0, MAX_HISTORY_PAGE_EVENTS));
-            truncated = true;
+        List<HistoryEvent> events = new ArrayList<>();
+        boolean hasMore = false;
+        for (String line : content.split("\n")) {
+            if (line.isBlank()) {
+                continue;
+            }
+            Map<String, Object> item;
+            try {
+                item = Json.readMap(line);
+            } catch (RuntimeException ignored) {
+                continue;
+            }
+            if (!item.containsKey("eventId") || !item.containsKey("eventType")) {
+                continue;
+            }
+            long eventId = Json.longValue(item, "eventId", 0);
+            if (eventId < from) {
+                continue;
+            }
+            if (events.size() >= MAX_HISTORY_PAGE_EVENTS) {
+                hasMore = true;
+                break;
+            }
+            String eventTime = Json.string(item, "eventTime");
+            events.add(
+                    new HistoryEvent(
+                            eventId,
+                            eventTime == null || eventTime.isBlank()
+                                    ? Instant.EPOCH
+                                    : Instant.parse(eventTime),
+                            Json.requiredString(item, "eventType"),
+                            Json.write(item.get("data"))));
         }
         String nextPageToken = null;
-        if (!events.isEmpty()) {
-            long lastId = events.get(events.size() - 1).eventId();
-            if (truncated || lastId < historyLength) {
-                nextPageToken = String.valueOf(lastId + 1);
-            }
+        if (hasMore && !events.isEmpty()) {
+            nextPageToken = String.valueOf(events.get(events.size() - 1).eventId() + 1);
         }
-        return new WorkflowHistory(List.copyOf(events), nextPageToken);
+        return new WorkflowHistory(List.copyOf(events), nextPageToken, true);
     }
 
     private record PendingQuery(

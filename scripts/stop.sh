@@ -11,7 +11,7 @@ for arg in "$@"; do
         --volumes) REMOVE_VOLUMES=1 ;;
         -h|--help)
             echo "Usage: scripts/stop.sh [--volumes]"
-            echo "Stops the worker and backend, then runs docker compose down."
+            echo "Stops the workers, backend, and internal worker, then runs docker compose down."
             echo "Use --volumes to also delete the local PostgreSQL data."
             exit 0
             ;;
@@ -47,6 +47,7 @@ stop_pid() {
 }
 
 stop_pid "worker" "$RUN_DIR/worker.pid"
+stop_pid "internal worker" "$RUN_DIR/internal-worker.pid"
 stop_pid "backend" "$RUN_DIR/backend.pid"
 
 cd "$ROOT"

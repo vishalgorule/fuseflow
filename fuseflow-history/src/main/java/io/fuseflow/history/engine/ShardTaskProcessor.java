@@ -35,9 +35,11 @@ final class ShardTaskProcessor {
     private static final long MAX_RETRY_DELAY_SECONDS = 60;
 
     private final HistorySupport support;
+    private final RetentionHandler retentionHandler;
 
-    ShardTaskProcessor(HistorySupport support) {
+    ShardTaskProcessor(HistorySupport support, RetentionHandler retentionHandler) {
         this.support = support;
+        this.retentionHandler = retentionHandler;
     }
 
     void processAll() {
@@ -265,6 +267,7 @@ final class ShardTaskProcessor {
                     activityTasks().handleRetryTimer(task);
             case EventTypes.SHARD_TASK_TIMER_FIRE -> timerHandler().handleTimerFire(task);
             case EventTypes.SHARD_TASK_RUN_TIMEOUT -> timerHandler().handleRunTimeout(task);
+            case EventTypes.SHARD_TASK_RETENTION -> retentionHandler.handleRetentionTimer(task);
             default -> throw new IllegalStateException("Unknown timer task type: " + task.type());
         }
     }

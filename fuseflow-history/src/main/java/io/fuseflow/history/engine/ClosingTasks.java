@@ -28,9 +28,11 @@ final class ClosingTasks {
             Object failure,
             Object details,
             long lastEventId,
-            boolean notifyParent) {
+            boolean notifyParent,
+            long retentionMs) {
         List<ShardTask> tasks = new ArrayList<>();
         tasks.add(HistorySupport.visibilityCloseTask(execution, now, lastEventId));
+        tasks.add(HistorySupport.retentionTask(execution, now, retentionMs));
         if (notifyParent
                 && state.parentWorkflowId() != null
                 && state.parentRunId() != null

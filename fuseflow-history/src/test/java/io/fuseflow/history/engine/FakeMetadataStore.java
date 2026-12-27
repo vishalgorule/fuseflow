@@ -1,10 +1,13 @@
 package io.fuseflow.history.engine;
 
 import io.fuseflow.persistence.spi.MetadataStore;
+import io.fuseflow.persistence.spi.model.ArchiveIndexRecord;
 import io.fuseflow.persistence.spi.model.ClusterMetadata;
 import io.fuseflow.persistence.spi.model.Namespace;
 import io.fuseflow.persistence.spi.model.Namespace.NamespaceStatus;
 import io.fuseflow.persistence.spi.model.RequestIdRecord;
+import io.fuseflow.persistence.spi.model.Schedule;
+import io.fuseflow.persistence.spi.model.ScheduleRun;
 import io.fuseflow.persistence.spi.model.SearchAttribute;
 import io.fuseflow.persistence.spi.model.ServiceNode;
 import io.fuseflow.persistence.spi.model.ShardGroup;
@@ -24,6 +27,9 @@ final class FakeMetadataStore implements MetadataStore {
 
     private final Map<UUID, Namespace> namespaces = new LinkedHashMap<>();
     private final Map<String, SearchAttribute> searchAttributes = new LinkedHashMap<>();
+    private final Map<String, Schedule> schedules = new LinkedHashMap<>();
+    private final Map<String, List<ScheduleRun>> scheduleRuns = new LinkedHashMap<>();
+    private final Map<String, ArchiveIndexRecord> archiveIndex = new LinkedHashMap<>();
 
     void registerNamespace(UUID namespaceId, String name) {
         namespaces.put(
@@ -157,5 +163,163 @@ final class FakeMetadataStore implements MetadataStore {
     @Override
     public ShardPlacement getShardPlacement(int shardId) {
         return null;
+    }
+
+    @Override
+    public Schedule createSchedule(Schedule schedule) {
+        String key = schedule.namespaceId() + "/" + schedule.scheduleId();
+        if (schedules.containsKey(key)) {
+            throw new io.fuseflow.persistence.spi.StoreException.AlreadyExists(
+                    "Schedule already exists: " + schedule.scheduleId());
+        }
+        schedules.put(key, schedule);
+        return schedule;
+    }
+
+    @Override
+    public Schedule getSchedule(UUID namespaceId, String scheduleId) {
+        return schedules.get(namespaceId + "/" + scheduleId);
+    }
+
+    @Override
+    public Schedule updateSchedule(Schedule schedule, long expectedVersion) {
+        String key = schedule.namespaceId() + "/" + schedule.scheduleId();
+        Schedule current = schedules.get(key);
+        if (current == null) {
+            throw new io.fuseflow.persistence.spi.StoreException.NotFound(
+                    "Schedule not found: " + schedule.scheduleId());
+        }
+        if (current.version() != expectedVersion) {
+            throw new io.fuseflow.persistence.spi.StoreException.Conflict("Schedule version mismatch");
+        }
+        Schedule updated =
+                Schedule.builder()
+                        .namespaceId(schedule.namespaceId())
+                        .scheduleId(schedule.scheduleId())
+                        .specJson(schedule.specJson())
+                        .actionJson(schedule.actionJson())
+                        .overlapPolicy(schedule.overlapPolicy())
+                        .catchUpWindowMs(schedule.catchUpWindowMs())
+                        .jitterMs(schedule.jitterMs())
+                        .paused(schedule.paused())
+                        .nextFireTime(schedule.nextFireTime())
+                        .lastFireTime(schedule.lastFireTime())
+                        .version(current.version() + 1)
+                        .createdAt(current.createdAt())
+                        .updatedAt(schedule.updatedAt())
+                        .build();
+        schedules.put(key, updated);
+        return updated;
+    }
+
+    @Override
+    public void updateScheduleState(
+            UUID namespaceId,
+            String scheduleId,
+            boolean paused,
+            Instant lastFireTime,
+            Instant nextFireTime) {
+        String key = namespaceId + "/" + scheduleId;
+        Schedule current = schedules.get(key);
+        if (current == null) {
+            return;
+        }
+        schedules.put(
+                key,
+                Schedule.builder()
+                        .namespaceId(current.namespaceId())
+                        .scheduleId(current.scheduleId())
+                        .specJson(current.specJson())
+                        .actionJson(current.actionJson())
+                        .overlapPolicy(current.overlapPolicy())
+                        .catchUpWindowMs(current.catchUpWindowMs())
+                        .jitterMs(current.jitterMs())
+                        .paused(paused)
+                        .nextFireTime(nextFireTime)
+                        .lastFireTime(lastFireTime == null ? current.lastFireTime() : lastFireTime)
+                        .version(current.version())
+                        .createdAt(current.createdAt())
+                        .updatedAt(Instant.now())
+                        .build());
+    }
+
+    @Override
+    public void deleteSchedule(UUID namespaceId, String scheduleId) {
+        schedules.remove(namespaceId + "/" + scheduleId);
+    }
+
+    @Override
+    public List<Schedule> listSchedules(UUID namespaceId) {
+        return schedules.values().stream()
+                .filter(schedule -> schedule.namespaceId().equals(namespaceId))
+                .toList();
+    }
+
+    @Override
+    public int countSchedules(UUID namespaceId) {
+        return listSchedules(namespaceId).size();
+    }
+
+    @Override
+    public void addScheduleRun(ScheduleRun run) {
+        String key = run.namespaceId() + "/" + run.scheduleId();
+        List<ScheduleRun> runs = scheduleRuns.computeIfAbsent(key, ignored -> new java.util.ArrayList<>());
+        boolean exists =
+                runs.stream().anyMatch(existing -> existing.fireKey().equals(run.fireKey()));
+        if (!exists) {
+            runs.add(run);
+        }
+    }
+
+    @Override
+    public List<ScheduleRun> listScheduleRuns(UUID namespaceId, String scheduleId, int limit) {
+        List<ScheduleRun> runs =
+                new java.util.ArrayList<>(
+                        scheduleRuns.getOrDefault(
+                                namespaceId + "/" + scheduleId, List.of()));
+        java.util.Collections.reverse(runs);
+        return runs.stream().limit(Math.max(1, limit)).toList();
+    }
+
+    @Override
+    public ScheduleRun getScheduleRun(UUID namespaceId, String scheduleId, String fireKey) {
+        List<ScheduleRun> runs = scheduleRuns.get(namespaceId + "/" + scheduleId);
+        if (runs == null) {
+            return null;
+        }
+        return runs.stream().filter(run -> run.fireKey().equals(fireKey)).findFirst().orElse(null);
+    }
+
+    @Override
+    public void deleteScheduleRuns(UUID namespaceId, String scheduleId) {
+        scheduleRuns.remove(namespaceId + "/" + scheduleId);
+    }
+
+    @Override
+    public void putArchiveIndex(ArchiveIndexRecord record) {
+        archiveIndex.put(
+                record.namespaceId() + "/" + record.workflowId() + "/" + record.runId(), record);
+    }
+
+    @Override
+    public ArchiveIndexRecord getArchiveIndex(UUID namespaceId, String workflowId, UUID runId) {
+        return archiveIndex.get(namespaceId + "/" + workflowId + "/" + runId);
+    }
+
+    @Override
+    public ArchiveIndexRecord getLatestArchiveIndex(UUID namespaceId, String workflowId) {
+        ArchiveIndexRecord latest = null;
+        for (ArchiveIndexRecord record : archiveIndex.values()) {
+            if (record.namespaceId().equals(namespaceId)
+                    && record.workflowId().equals(workflowId)
+                    && (latest == null || record.archivedAt().isAfter(latest.archivedAt()))) {
+                latest = record;
+            }
+        }
+        return latest;
+    }
+
+    @Override
+    public void deleteTaskQueues(UUID namespaceId) {
     }
 }

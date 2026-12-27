@@ -63,165 +63,182 @@ final class ActivityTaskHandler {
                 return Optional.empty();
             }
             MatchingTask task = polled.get();
-            Map<String, Object> payload = Json.readMap(task.payloadJson());
-            UUID runId = UUID.fromString(Json.requiredString(payload, MatchingFields.RUN_ID));
-            String workflowId = Json.requiredString(payload, MatchingFields.WORKFLOW_ID);
-            String activityId = Json.requiredString(payload, MatchingFields.ACTIVITY_ID);
-            String activityType = Json.requiredString(payload, MatchingFields.ACTIVITY_TYPE);
-            String workflowType = Json.string(payload, MatchingFields.WORKFLOW_TYPE);
-            long scheduledEventId =
-                    Json.longValue(payload, MatchingFields.SCHEDULED_EVENT_ID, 0);
-            int attempt = Json.intValue(payload, MatchingFields.ATTEMPT, 1);
-            int shardId = support.shardIdFor(request.namespaceId(), workflowId);
-            long rangeId = support.ensureOwned(shardId);
-            LoadedExecution loaded;
-            try {
-                loaded = support.load(shardId, request.namespaceId(), workflowId, runId);
-            } catch (HistoryException e) {
-                support.matching().ack(task);
-                continue;
-            }
-            ExecutionRecord execution = loaded.execution();
-            WorkflowState state = loaded.state();
-            WorkflowState.PendingActivity pending = state.findByScheduledEventId(scheduledEventId);
-            if (execution.status() != WorkflowStatus.RUNNING
-                    || pending == null
-                    || !activityId.equals(pending.activityId())
-                    || expectedAttempt(pending) != attempt) {
-                support.matching().ack(task);
-                if (System.nanoTime() >= deadlineNanos) {
-                    return Optional.empty();
-                }
-                continue;
-            }
-            Instant now = support.now();
-            long startedEventId;
-            if (pending.started()) {
-                startedEventId = pending.startedEventId();
-            } else {
-                long nextEventId = execution.nextEventId();
-                Map<String, Object> data = new LinkedHashMap<>();
-                data.put(HistoryFields.SCHEDULED_EVENT_ID, scheduledEventId);
-                data.put(HistoryFields.ACTIVITY_ID, activityId);
-                data.put(HistoryFields.IDENTITY, request.identity());
-                data.put(HistoryFields.ATTEMPT, attempt);
-                data.put(HistoryFields.STARTED_TIME, now.toString());
-                data.put(HistoryFields.MATCHING_TASK_ID, task.taskId().toString());
-                data.put(HistoryFields.QUEUE_NAME, task.queueName());
-                data.put(HistoryFields.PARTITION_KEY, task.partitionKey());
-                HistoryEvent started =
-                        new HistoryEvent(
-                                nextEventId, now, EventTypes.ACTIVITY_TASK_STARTED, Json.write(data));
-                state.apply(started);
-                List<ShardTask> tasks = new ArrayList<>();
-                tasks.add(
-                        HistorySupport.replicationTask(
-                                execution, List.of(started), now));
-                long startToClose =
-                        pending.startToCloseTimeoutMs() > 0
-                                ? pending.startToCloseTimeoutMs()
-                                : HistorySupport.DEFAULT_START_TO_CLOSE_TIMEOUT_MS;
-                tasks.add(
-                        timeoutTimer(
-                                execution,
-                                EventTypes.TIMEOUT_START_TO_CLOSE,
-                                now.plusMillis(startToClose),
-                                now,
-                                scheduledEventId,
-                                startedEventId = nextEventId,
-                                activityId,
-                                attempt));
-                if (pending.heartbeatTimeoutMs() > 0) {
-                    tasks.add(
-                            timeoutTimer(
-                                    execution,
-                                    EventTypes.TIMEOUT_HEARTBEAT,
-                                    now.plusMillis(pending.heartbeatTimeoutMs()),
-                                    now,
+            while (true) {
+                try {
+                    Map<String, Object> payload = Json.readMap(task.payloadJson());
+                    UUID runId = UUID.fromString(Json.requiredString(payload, MatchingFields.RUN_ID));
+                    String workflowId = Json.requiredString(payload, MatchingFields.WORKFLOW_ID);
+                    String activityId = Json.requiredString(payload, MatchingFields.ACTIVITY_ID);
+                    String activityType = Json.requiredString(payload, MatchingFields.ACTIVITY_TYPE);
+                    String workflowType = Json.string(payload, MatchingFields.WORKFLOW_TYPE);
+                    long scheduledEventId =
+                            Json.longValue(payload, MatchingFields.SCHEDULED_EVENT_ID, 0);
+                    int attempt = Json.intValue(payload, MatchingFields.ATTEMPT, 1);
+                    int shardId = support.shardIdFor(request.namespaceId(), workflowId);
+                    long rangeId = support.ensureOwned(shardId);
+                    LoadedExecution loaded;
+                    try {
+                        loaded = support.load(shardId, request.namespaceId(), workflowId, runId);
+                    } catch (HistoryException e) {
+                        support.matching().ack(task);
+                        continue;
+                    }
+                    ExecutionRecord execution = loaded.execution();
+                    WorkflowState state = loaded.state();
+                    WorkflowState.PendingActivity pending = state.findByScheduledEventId(scheduledEventId);
+                    if (execution.status() != WorkflowStatus.RUNNING
+                            || pending == null
+                            || !activityId.equals(pending.activityId())
+                            || expectedAttempt(pending) != attempt) {
+                        support.matching().ack(task);
+                        if (System.nanoTime() >= deadlineNanos) {
+                            return Optional.empty();
+                        }
+                        continue;
+                    }
+                    Instant now = support.now();
+                    long startedEventId;
+                    if (pending.started()) {
+                        startedEventId = pending.startedEventId();
+                    } else {
+                        long nextEventId = execution.nextEventId();
+                        Map<String, Object> data = new LinkedHashMap<>();
+                        data.put(HistoryFields.SCHEDULED_EVENT_ID, scheduledEventId);
+                        data.put(HistoryFields.ACTIVITY_ID, activityId);
+                        data.put(HistoryFields.IDENTITY, request.identity());
+                        data.put(HistoryFields.ATTEMPT, attempt);
+                        data.put(HistoryFields.STARTED_TIME, now.toString());
+                        data.put(HistoryFields.MATCHING_TASK_ID, task.taskId().toString());
+                        data.put(HistoryFields.QUEUE_NAME, task.queueName());
+                        data.put(HistoryFields.PARTITION_KEY, task.partitionKey());
+                        HistoryEvent started =
+                                new HistoryEvent(
+                                        nextEventId, now, EventTypes.ACTIVITY_TASK_STARTED, Json.write(data));
+                        state.apply(started);
+                        List<ShardTask> tasks = new ArrayList<>();
+                        tasks.add(
+                                HistorySupport.replicationTask(
+                                        execution, List.of(started), now));
+                        long startToClose =
+                                pending.startToCloseTimeoutMs() > 0
+                                        ? pending.startToCloseTimeoutMs()
+                                        : HistorySupport.DEFAULT_START_TO_CLOSE_TIMEOUT_MS;
+                        tasks.add(
+                                timeoutTimer(
+                                        execution,
+                                        EventTypes.TIMEOUT_START_TO_CLOSE,
+                                        now.plusMillis(startToClose),
+                                        now,
+                                        scheduledEventId,
+                                        startedEventId = nextEventId,
+                                        activityId,
+                                        attempt));
+                        if (pending.heartbeatTimeoutMs() > 0) {
+                            tasks.add(
+                                    timeoutTimer(
+                                            execution,
+                                            EventTypes.TIMEOUT_HEARTBEAT,
+                                            now.plusMillis(pending.heartbeatTimeoutMs()),
+                                            now,
+                                            scheduledEventId,
+                                            nextEventId,
+                                            activityId,
+                                            attempt));
+                        }
+                        ExecutionUpdateRequest update =
+                                support.updateBuilder(shardId, rangeId, execution)
+                                        .events(List.of(started))
+                                        .tasks(tasks)
+                                        .snapshot(new ExecutionSnapshot(nextEventId, state.toSnapshotJson(), now))
+                                        .build();
+                        support.apply(update);
+                        startedEventId = nextEventId;
+                        pending = state.findByScheduledEventId(scheduledEventId);
+                    }
+                    TaskToken token =
+                            new TaskToken(
+                                    TaskToken.KIND_ACTIVITY_TASK,
+                                    request.namespaceId(),
+                                    workflowId,
+                                    runId,
                                     scheduledEventId,
-                                    nextEventId,
+                                    startedEventId,
+                                    attempt,
                                     activityId,
-                                    attempt));
+                                    task.taskId(),
+                                    task.queueName(),
+                                    task.partitionKey());
+                    Instant startedTime = pending == null || pending.startedTime() == null
+                            ? now
+                            : pending.startedTime();
+                    Instant scheduledTime = pending == null ? task.createdAt() : pending.scheduledTime();
+                    Object input =
+                            pending != null ? pending.input() : payload.get(MatchingFields.INPUT);
+                    Object heartbeatDetails =
+                            pending == null ? null : pending.heartbeatDetails();
+                    boolean cancelRequested = state.shouldCancelActivity(pending);
+                    String retryPolicyJson =
+                            pending != null
+                                    ? pending.retryPolicyJson()
+                                    : Json.string(payload, MatchingFields.RETRY_POLICY_JSON);
+                    long scheduleToStart =
+                            pending != null
+                                    ? pending.scheduleToStartTimeoutMs()
+                                    : Json.longValue(
+                                            payload, MatchingFields.SCHEDULE_TO_START_TIMEOUT_MS, 0);
+                    return Optional.of(
+                            new PolledActivityTask(
+                                    token.encode(),
+                                    request.namespaceId(),
+                                    workflowId,
+                                    runId,
+                                    workflowType,
+                                    activityId,
+                                    activityType,
+                                    Json.string(payload, MatchingFields.TASK_QUEUE),
+                                    input,
+                                    attempt,
+                                    scheduledEventId,
+                                    startedEventId,
+                                    pending != null && pending.startToCloseTimeoutMs() > 0
+                                            ? pending.startToCloseTimeoutMs()
+                                            : Json.longValue(
+                                                    payload,
+                                                    MatchingFields.START_TO_CLOSE_TIMEOUT_MS,
+                                                    HistorySupport.DEFAULT_START_TO_CLOSE_TIMEOUT_MS),
+                                    pending != null
+                                            ? pending.scheduleToCloseTimeoutMs()
+                                            : Json.longValue(
+                                                    payload, MatchingFields.SCHEDULE_TO_CLOSE_TIMEOUT_MS, 0),
+                                    pending != null
+                                            ? pending.heartbeatTimeoutMs()
+                                            : Json.longValue(
+                                                    payload, MatchingFields.HEARTBEAT_TIMEOUT_MS, 0),
+                                    retryPolicyJson,
+                                    scheduleToStart,
+                                    scheduledTime,
+                                    startedTime,
+                                    heartbeatDetails,
+                                    execution.taskQueue(),
+                                    cancelRequested,
+                                    pending != null
+                                            ? pending.idempotencyKey()
+                                            : Json.string(payload, MatchingFields.IDEMPOTENCY_KEY)));
+                } catch (HistoryException e) {
+                    if ((e.code() == Code.UNAVAILABLE || e.code() == Code.OWNER_MISMATCH)
+                            && System.nanoTime() < deadlineNanos) {
+                        try {
+                            Thread.sleep(5);
+                        } catch (InterruptedException interrupted) {
+                            Thread.currentThread().interrupt();
+                            return Optional.empty();
+                        }
+                        continue;
+                    }
+                    throw e;
                 }
-                ExecutionUpdateRequest update =
-                        support.updateBuilder(shardId, rangeId, execution)
-                                .events(List.of(started))
-                                .tasks(tasks)
-                                .snapshot(new ExecutionSnapshot(nextEventId, state.toSnapshotJson(), now))
-                                .build();
-                support.apply(update);
-                startedEventId = nextEventId;
-                pending = state.findByScheduledEventId(scheduledEventId);
             }
-            TaskToken token =
-                    new TaskToken(
-                            TaskToken.KIND_ACTIVITY_TASK,
-                            request.namespaceId(),
-                            workflowId,
-                            runId,
-                            scheduledEventId,
-                            startedEventId,
-                            attempt,
-                            activityId,
-                            task.taskId(),
-                            task.queueName(),
-                            task.partitionKey());
-            Instant startedTime = pending == null || pending.startedTime() == null
-                    ? now
-                    : pending.startedTime();
-            Instant scheduledTime = pending == null ? task.createdAt() : pending.scheduledTime();
-            Object input =
-                    pending != null ? pending.input() : payload.get(MatchingFields.INPUT);
-            Object heartbeatDetails =
-                    pending == null ? null : pending.heartbeatDetails();
-            boolean cancelRequested = state.shouldCancelActivity(pending);
-            String retryPolicyJson =
-                    pending != null
-                            ? pending.retryPolicyJson()
-                            : Json.string(payload, MatchingFields.RETRY_POLICY_JSON);
-            long scheduleToStart =
-                    pending != null
-                            ? pending.scheduleToStartTimeoutMs()
-                            : Json.longValue(
-                                    payload, MatchingFields.SCHEDULE_TO_START_TIMEOUT_MS, 0);
-            return Optional.of(
-                    new PolledActivityTask(
-                            token.encode(),
-                            request.namespaceId(),
-                            workflowId,
-                            runId,
-                            workflowType,
-                            activityId,
-                            activityType,
-                            Json.string(payload, MatchingFields.TASK_QUEUE),
-                            input,
-                            attempt,
-                            scheduledEventId,
-                            startedEventId,
-                            pending != null && pending.startToCloseTimeoutMs() > 0
-                                    ? pending.startToCloseTimeoutMs()
-                                    : Json.longValue(
-                                            payload,
-                                            MatchingFields.START_TO_CLOSE_TIMEOUT_MS,
-                                            HistorySupport.DEFAULT_START_TO_CLOSE_TIMEOUT_MS),
-                            pending != null
-                                    ? pending.scheduleToCloseTimeoutMs()
-                                    : Json.longValue(
-                                            payload, MatchingFields.SCHEDULE_TO_CLOSE_TIMEOUT_MS, 0),
-                            pending != null
-                                    ? pending.heartbeatTimeoutMs()
-                                    : Json.longValue(
-                                            payload, MatchingFields.HEARTBEAT_TIMEOUT_MS, 0),
-                            retryPolicyJson,
-                            scheduleToStart,
-                            scheduledTime,
-                            startedTime,
-                            heartbeatDetails,
-                            execution.taskQueue(),
-                            cancelRequested,
-                            pending != null
-                                    ? pending.idempotencyKey()
-                                    : Json.string(payload, MatchingFields.IDEMPOTENCY_KEY)));
+
         }
     }
 

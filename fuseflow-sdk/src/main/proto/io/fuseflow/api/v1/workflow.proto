@@ -150,6 +150,7 @@ message HistoryEvent {
 message GetWorkflowExecutionHistoryResponse {
   repeated HistoryEvent events = 1;
   string next_page_token = 2;
+  bool archived = 3;
 }
 
 message TerminateWorkflowExecutionRequest {

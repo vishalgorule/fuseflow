@@ -389,7 +389,8 @@ final class ChildWorkflowHandler {
                                 Map.of("reason", "Parent close policy TERMINATE"),
                                 null,
                                 lastEventId,
-                                false));
+                                false,
+                                support.retentionMillis(child)));
         tasks.add(HistorySupport.replicationTask(child, events, now));
         state.clear();
         support.apply(
@@ -399,6 +400,7 @@ final class ChildWorkflowHandler {
                         .snapshot(new ExecutionSnapshot(lastEventId, state.toSnapshotJson(), now))
                         .closeStatus(WorkflowStatus.TERMINATED)
                         .closeTime(now)
+                        .retentionDays(support.retentionDaysFor(child))
                         .build());
     }
 

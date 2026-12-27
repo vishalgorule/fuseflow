@@ -1,10 +1,13 @@
 package io.fuseflow.api.config;
 
+import io.fuseflow.api.support.SystemNamespaces;
 import io.fuseflow.history.engine.HistoryEngine;
 import io.fuseflow.history.engine.HistoryRuntime;
 import io.fuseflow.history.matching.MatchingStub;
 import io.fuseflow.matching.engine.MatchingEngine;
 import io.fuseflow.matching.engine.MatchingRuntime;
+import io.fuseflow.persistence.archival.S3ArchivalConfig;
+import io.fuseflow.persistence.archival.S3ArchivalStore;
 import io.fuseflow.persistence.migration.PersistenceMigrations;
 import io.fuseflow.persistence.postgres.PostgresExecutionStore;
 import io.fuseflow.persistence.postgres.PostgresMetadataStore;
@@ -13,8 +16,10 @@ import io.fuseflow.persistence.postgres.PostgresVisibilityStore;
 import io.fuseflow.persistence.routing.ClusterBootstrap;
 import io.fuseflow.persistence.routing.PlacementCache;
 import io.fuseflow.persistence.routing.RoutingExecutionStore;
+import io.fuseflow.persistence.spi.ArchivalStore;
 import io.fuseflow.persistence.spi.ExecutionStore;
 import io.fuseflow.persistence.spi.MetadataStore;
+import io.fuseflow.persistence.spi.NoopArchivalStore;
 import io.fuseflow.persistence.spi.ShardMap;
 import io.fuseflow.persistence.spi.ShardRing;
 import io.fuseflow.persistence.spi.TaskStore;
@@ -104,6 +109,23 @@ public class StorageConfiguration {
     }
 
     @Bean
+    public ArchivalStore archivalStore(
+            @Value("${fuseflow.archival.endpoint:}") String endpoint,
+            @Value("${fuseflow.archival.region:us-east-1}") String region,
+            @Value("${fuseflow.archival.bucket:}") String bucket,
+            @Value("${fuseflow.archival.prefix:}") String prefix,
+            @Value("${fuseflow.archival.access-key:}") String accessKey,
+            @Value("${fuseflow.archival.secret-key:}") String secretKey,
+            @Value("${fuseflow.archival.path-style:true}") boolean pathStyle) {
+        if (bucket == null || bucket.isBlank()) {
+            return new NoopArchivalStore();
+        }
+        return new S3ArchivalStore(
+                new S3ArchivalConfig(
+                        endpoint, region, bucket, prefix, accessKey, secretKey, pathStyle));
+    }
+
+    @Bean
     public Clock clock() {
         return Clock.systemUTC();
     }
@@ -156,9 +178,16 @@ public class StorageConfiguration {
             VisibilityStore visibilityStore,
             MatchingStub matchingStub,
             ShardMap shardMap,
+            ArchivalStore archivalStore,
             @Value("${fuseflow.history.node-id:dev-history-1}") String nodeId,
             @Value("${fuseflow.history.shard-lease-ttl:20s}") Duration shardLeaseTtl,
+            @Value("${fuseflow.history.retention-override:PT0S}") Duration retentionOverride,
+            @Value("${fuseflow.history.archive-alert-window:5m}") Duration archiveAlertWindow,
             Clock clock) {
+        Duration effectiveOverride =
+                retentionOverride == null || retentionOverride.isZero()
+                        ? null
+                        : retentionOverride;
         return new HistoryEngine(
                 executionStore,
                 metadataStore,
@@ -167,7 +196,10 @@ public class StorageConfiguration {
                 shardMap,
                 nodeId,
                 shardLeaseTtl,
-                clock);
+                clock,
+                archivalStore,
+                effectiveOverride,
+                archiveAlertWindow);
     }
 
     @Bean(initMethod = "start", destroyMethod = "close")

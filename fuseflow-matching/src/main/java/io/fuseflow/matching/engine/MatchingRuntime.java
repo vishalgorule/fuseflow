@@ -60,6 +60,7 @@ public final class MatchingRuntime implements AutoCloseable {
     void tick() {
         Instant now = clock.instant();
         if (!now.isBefore(lastRenew.plus(renewInterval))) {
+            engine.heartbeatNode();
             engine.renewOwned();
             lastRenew = now;
         }

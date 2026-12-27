@@ -104,7 +104,8 @@ final class TimerHandler {
                                         EventTypes.TIMEOUT_START_TO_CLOSE),
                                 null,
                                 lastEventId,
-                                true));
+                                true,
+                                support.retentionMillis(execution)));
         tasks.add(HistorySupport.replicationTask(execution, events, now));
         state.clear();
         ExecutionUpdateRequest update =
@@ -114,6 +115,7 @@ final class TimerHandler {
                         .snapshot(new ExecutionSnapshot(lastEventId, state.toSnapshotJson(), now))
                         .closeStatus(WorkflowStatus.TIMED_OUT)
                         .closeTime(now)
+                        .retentionDays(support.retentionDaysFor(execution))
                         .build();
         support.apply(update);
     }

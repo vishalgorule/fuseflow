@@ -10,9 +10,24 @@ import java.util.UUID;
  */
 public interface ArchivalStore {
 
-    void archiveHistory(UUID namespaceId, String workflowId, UUID runId, byte[] historyJsonl);
+    /**
+     * Writes history JSONL and returns the object URI. Implementations must overwrite the same key
+     * on retry.
+     */
+    String archiveHistory(
+            UUID namespaceId,
+            String namespaceName,
+            String workflowId,
+            UUID runId,
+            byte[] historyJsonl);
 
-    void archiveVisibility(UUID namespaceId, String workflowId, UUID runId, VisibilityRecord record);
+    String archiveVisibility(
+            UUID namespaceId,
+            String namespaceName,
+            String workflowId,
+            UUID runId,
+            VisibilityRecord record);
 
-    Optional<byte[]> getArchivedHistory(UUID namespaceId, String workflowId, UUID runId);
+    Optional<byte[]> getArchivedHistory(
+            UUID namespaceId, String namespaceName, String workflowId, UUID runId);
 }

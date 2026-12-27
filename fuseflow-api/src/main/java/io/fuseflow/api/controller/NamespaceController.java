@@ -2,6 +2,7 @@ package io.fuseflow.api.controller;
 
 import io.fuseflow.history.error.HistoryException;
 import io.fuseflow.history.error.HistoryException.Code;
+import io.fuseflow.api.namespace.NamespaceService;
 import io.fuseflow.api.support.NamespaceLookup;
 import io.fuseflow.persistence.spi.MetadataStore;
 import io.fuseflow.persistence.spi.model.Namespace;
@@ -16,6 +17,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.time.Clock;
@@ -35,12 +37,17 @@ public class NamespaceController {
 
     private final MetadataStore metadataStore;
     private final NamespaceLookup namespaceLookup;
+    private final NamespaceService namespaceService;
     private final Clock clock;
 
     public NamespaceController(
-            MetadataStore metadataStore, NamespaceLookup namespaceLookup, Clock clock) {
+            MetadataStore metadataStore,
+            NamespaceLookup namespaceLookup,
+            NamespaceService namespaceService,
+            Clock clock) {
         this.metadataStore = metadataStore;
         this.namespaceLookup = namespaceLookup;
+        this.namespaceService = namespaceService;
         this.clock = clock;
     }
 
@@ -137,9 +144,10 @@ public class NamespaceController {
     }
 
     @DeleteMapping("/{ns}")
-    public ResponseEntity<Void> delete(@PathVariable String ns) {
-        Namespace existing = namespaceLookup.require(ns);
-        metadataStore.deleteNamespace(existing.namespaceId());
+    public ResponseEntity<Void> delete(
+            @PathVariable String ns,
+            @RequestParam(required = false, defaultValue = "false") boolean force) {
+        namespaceService.delete(ns, force);
         return ResponseEntity.noContent().build();
     }
 

@@ -4,16 +4,19 @@ Distributed workflow orchestration platform. The architecture plan is in
 [`docs/`](docs/README.md).
 
 M1 (storage SPI and Postgres reference backend), M2 (API service, history core, and
-workflow tasks), M3 (matching service, real workers, retries, sticky execution), and
-M4 (full workflow features) are complete. `fuseflow-matching` owns task queue partitions,
-leases, durable backlog, long poll, dispatch leases, rate limits, backlog caps, and
-no-poller alerts. `fuseflow-history` runs workflow and activity lifecycles, server-side
-retries, timeouts, heartbeats, sticky fallback, signals, updates, child workflows,
-timers, cancellation, search attributes, and visibility queries. `fuseflow-api` serves
-REST and gRPC worker calls. `fuseflow-sdk` provides the Java worker with partition and
-sticky pollers, activity pollers, chunked history, an LRU workflow state cache, and full
-workflow context APIs. The `dev` profile wires API, history, and matching in one
-process.
+workflow tasks), M3 (matching service, real workers, retries, sticky execution),
+M4 (full workflow features), and M5 (schedules, internal worker, retention, archival,
+and rebalancing) are complete. `fuseflow-matching` owns task queue partitions, leases,
+durable backlog, long poll, dispatch leases, rate limits, backlog caps, and no-poller
+alerts. `fuseflow-history` runs workflow and activity lifecycles, server-side retries,
+timeouts, heartbeats, sticky fallback, signals, updates, child workflows, timers,
+cancellation, search attributes, visibility queries, retention cleanup, and archival
+before delete. `fuseflow-api` serves REST and gRPC calls, including schedule and
+namespace lifecycle APIs. `fuseflow-internal-worker` runs system workflows in
+`fuseflow-system`: schedules and the rebalance coordinator.
+`fuseflow-sdk` provides the Java worker with partition and sticky pollers, activity
+pollers, chunked history, an LRU workflow state cache, and full workflow context APIs.
+The `dev` profile wires API, history, and matching in one process.
 
 ## Requirements
 
@@ -101,9 +104,18 @@ The `dev` profile starts the API, history, and matching roles in one process. Se
 | `postgres` | `postgres:16` | Database `fuseflow_metadata` on port 5432 |
 | `migrate` | `flyway/flyway:11` | Applies `fuseflow-persistence/src/main/resources/db/migration`, then exits |
 | `dev` | `Dockerfile.dev` | One-process dev mode: API, history, matching |
+| `internal-worker` | `Dockerfile.internal-worker` | Runs schedule and rebalance system workflows in `fuseflow-system` |
 
 Local defaults: user `fuseflow`, password `fuseflow`. Copy `.env.example` to `.env` to
 override them. Do not commit `.env`.
+
+Schedules use the system namespace `fuseflow-system` and the `internal-worker` service.
+The dev scripts start it on port 8082 next to the backend. Archival is off by default.
+Set `FUSEFLOW_ARCHIVAL_BUCKET` and the related `FUSEFLOW_ARCHIVAL_*` variables to use an
+S3-compatible store; namespace history and visibility archival flags then copy runs
+before retention deletes them. `FUSEFLOW_HISTORY_RETENTION_OVERRIDE` shortens retention
+for local tests. If archival fails, deletion is postponed and retried, and an alert is
+logged after `FUSEFLOW_HISTORY_ARCHIVE_ALERT_WINDOW`.
 
 ## Modules
 

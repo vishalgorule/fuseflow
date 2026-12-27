@@ -166,6 +166,8 @@ final class WorkflowStarter {
         List<ShardTask> tasks =
                 List.of(
                         HistorySupport.visibilityCloseTask(existing, now, eventId),
+                        HistorySupport.retentionTask(
+                                existing, now, support.retentionMillis(existing)),
                         HistorySupport.replicationTask(existing, List.of(terminated), now));
         return new ExistingRunTermination(
                 existing.runId(),

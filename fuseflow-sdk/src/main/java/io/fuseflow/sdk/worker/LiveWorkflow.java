@@ -569,7 +569,11 @@ final class LiveWorkflow implements WorkflowContext.Engine {
                     throw new WorkflowCancelledException();
                 }
                 ReplayEvent signal = findUnconsumedSignal(signalName);
-                if (signal != null) {
+                ReplayEvent timerEvent = timerId == null ? null : findTimerOutcomeEvent(timerId);
+                boolean signalFirst =
+                        signal != null
+                                && (timerEvent == null || signal.eventId() < timerEvent.eventId());
+                if (signalFirst) {
                     consumedSignalEventIds.add(signal.eventId());
                     if (timerId != null) {
                         cancelTimer(timerId);
@@ -611,6 +615,17 @@ final class LiveWorkflow implements WorkflowContext.Engine {
                 }
             }
         }
+    }
+
+    private ReplayEvent findTimerOutcomeEvent(String timerId) {
+        for (ReplayEvent event : history) {
+            if (("TimerFired".equals(event.eventType())
+                            || "TimerCanceled".equals(event.eventType()))
+                    && timerId.equals(String.valueOf(event.data().get("timerId")))) {
+                return event;
+            }
+        }
+        return null;
     }
 
     private ReplayEvent findUnconsumedSignal(String signalName) {

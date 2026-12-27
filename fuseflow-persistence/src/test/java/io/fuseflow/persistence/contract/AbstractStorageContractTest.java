@@ -348,7 +348,7 @@ public abstract class AbstractStorageContractTest {
         assertNotNull(created.clusterId());
         assertEquals(256, created.shardCount());
         assertEquals(1L, created.ringVersion());
-        assertEquals("4", created.schemaVersion());
+        assertEquals("5", created.schemaVersion());
 
         // A second call keeps the existing cluster and does not add another group.
         ClusterMetadata again =
@@ -1502,12 +1502,13 @@ public abstract class AbstractStorageContractTest {
         ArchivalStore store = new NoopArchivalStore();
         UUID namespaceId = UUID.randomUUID();
         UUID runId = UUID.randomUUID();
-        store.archiveHistory(namespaceId, "wf", runId, "{}".getBytes());
+        store.archiveHistory(namespaceId, "default", "wf", runId, "{}".getBytes());
         store.archiveVisibility(
                 namespaceId,
+                "default",
                 "wf",
                 runId,
                 visibilityRecord(namespaceId, "wf", runId, "T", "q", WorkflowStatus.COMPLETED, now()));
-        assertTrue(store.getArchivedHistory(namespaceId, "wf", runId).isEmpty());
+        assertTrue(store.getArchivedHistory(namespaceId, "default", "wf", runId).isEmpty());
     }
 }

@@ -1,5 +1,6 @@
 package io.fuseflow.api.grpc;
 
+import io.fuseflow.api.namespace.NamespaceService;
 import io.fuseflow.api.support.NamespaceLookup;
 import io.fuseflow.history.error.HistoryException;
 import io.fuseflow.history.error.HistoryException.Code;
@@ -35,16 +36,19 @@ public class NamespaceGrpcService
     private final MetadataStore metadataStore;
     private final VisibilityStore visibilityStore;
     private final NamespaceLookup namespaceLookup;
+    private final NamespaceService namespaceService;
     private final Clock clock;
 
     public NamespaceGrpcService(
             MetadataStore metadataStore,
             VisibilityStore visibilityStore,
             NamespaceLookup namespaceLookup,
+            NamespaceService namespaceService,
             Clock clock) {
         this.metadataStore = metadataStore;
         this.visibilityStore = visibilityStore;
         this.namespaceLookup = namespaceLookup;
+        this.namespaceService = namespaceService;
         this.clock = clock;
     }
 
@@ -225,8 +229,7 @@ public class NamespaceGrpcService
             io.fuseflow.api.v1.DeleteNamespaceRequest request,
             StreamObserver<io.fuseflow.api.v1.DeleteNamespaceResponse> responseObserver) {
         try {
-            Namespace existing = namespaceLookup.require(request.getName());
-            metadataStore.deleteNamespace(existing.namespaceId());
+            namespaceService.delete(request.getName(), request.getForce());
             responseObserver.onNext(
                     io.fuseflow.api.v1.DeleteNamespaceResponse.newBuilder().build());
             responseObserver.onCompleted();

@@ -1,0 +1,170 @@
+syntax = "proto3";
+
+package io.fuseflow.api.v1;
+
+option java_multiple_files = true;
+option java_package = "io.fuseflow.api.v1";
+
+import "google/protobuf/timestamp.proto";
+
+// Schedule management calls. API service forwards to the schedule workflow in fuseflow-system.
+service ScheduleService {
+  rpc CreateSchedule(CreateScheduleRequest) returns (ScheduleResponse);
+  rpc DescribeSchedule(DescribeScheduleRequest) returns (DescribeScheduleResponse);
+  rpc ListSchedules(ListSchedulesRequest) returns (ListSchedulesResponse);
+  rpc UpdateSchedule(UpdateScheduleRequest) returns (ScheduleResponse);
+  rpc PatchSchedule(PatchScheduleRequest) returns (ScheduleResponse);
+  rpc DeleteSchedule(DeleteScheduleRequest) returns (DeleteScheduleResponse);
+  rpc PauseSchedule(PauseScheduleRequest) returns (ScheduleResponse);
+  rpc UnpauseSchedule(UnpauseScheduleRequest) returns (ScheduleResponse);
+  rpc TriggerSchedule(TriggerScheduleRequest) returns (TriggerScheduleResponse);
+  rpc BackfillSchedule(BackfillScheduleRequest) returns (BackfillScheduleResponse);
+}
+
+message ScheduleSpec {
+  string cron = 1;
+  optional int64 interval_seconds = 2;
+  string timezone = 3;
+  google.protobuf.Timestamp start_time = 4;
+  google.protobuf.Timestamp end_time = 5;
+}
+
+message ScheduleAction {
+  string namespace = 1;
+  string workflow_type = 2;
+  string task_queue = 3;
+  string workflow_id = 4;
+  bytes input = 5;
+  int64 workflow_execution_timeout_ms = 6;
+  int64 workflow_run_timeout_ms = 7;
+  int64 workflow_task_timeout_ms = 8;
+  string workflow_id_reuse_policy = 9;
+  string workflow_id_conflict_policy = 10;
+}
+
+message ScheduleRun {
+  google.protobuf.Timestamp fire_time = 1;
+  string fire_key = 2;
+  string workflow_id = 3;
+  string run_id = 4;
+  string outcome = 5;
+  string message = 6;
+  google.protobuf.Timestamp created_at = 7;
+}
+
+message Schedule {
+  string namespace = 1;
+  string schedule_id = 2;
+  ScheduleSpec spec = 3;
+  ScheduleAction action = 4;
+  string overlap_policy = 5;
+  int64 catch_up_window_ms = 6;
+  int64 jitter_ms = 7;
+  bool paused = 8;
+  google.protobuf.Timestamp next_fire_time = 9;
+  google.protobuf.Timestamp last_fire_time = 10;
+  int64 version = 11;
+  google.protobuf.Timestamp created_at = 12;
+  google.protobuf.Timestamp updated_at = 13;
+  repeated ScheduleRun recent_runs = 14;
+}
+
+message CreateScheduleRequest {
+  string namespace = 1;
+  string schedule_id = 2;
+  ScheduleSpec spec = 3;
+  ScheduleAction action = 4;
+  string overlap_policy = 5;
+  int64 catch_up_window_ms = 6;
+  int64 jitter_ms = 7;
+  bool paused = 8;
+}
+
+message DescribeScheduleRequest {
+  string namespace = 1;
+  string schedule_id = 2;
+  int32 run_limit = 3;
+}
+
+message DescribeScheduleResponse {
+  Schedule schedule = 1;
+}
+
+message ListSchedulesRequest {
+  string namespace = 1;
+}
+
+message ListSchedulesResponse {
+  repeated Schedule schedules = 1;
+}
+
+message UpdateScheduleRequest {
+  string namespace = 1;
+  string schedule_id = 2;
+  ScheduleSpec spec = 3;
+  ScheduleAction action = 4;
+  string overlap_policy = 5;
+  int64 catch_up_window_ms = 6;
+  int64 jitter_ms = 7;
+  int64 expected_version = 8;
+}
+
+message PatchScheduleRequest {
+  string namespace = 1;
+  string schedule_id = 2;
+  optional ScheduleSpec spec = 3;
+  optional ScheduleAction action = 4;
+  optional string overlap_policy = 5;
+  optional int64 catch_up_window_ms = 6;
+  optional int64 jitter_ms = 7;
+  int64 expected_version = 8;
+}
+
+message DeleteScheduleRequest {
+  string namespace = 1;
+  string schedule_id = 2;
+}
+
+message DeleteScheduleResponse {
+}
+
+message PauseScheduleRequest {
+  string namespace = 1;
+  string schedule_id = 2;
+}
+
+message UnpauseScheduleRequest {
+  string namespace = 1;
+  string schedule_id = 2;
+}
+
+message TriggerScheduleRequest {
+  string namespace = 1;
+  string schedule_id = 2;
+  string trigger_id = 3;
+  google.protobuf.Timestamp fire_time = 4;
+}
+
+message TriggerScheduleResponse {
+  string workflow_id = 1;
+  string run_id = 2;
+  string outcome = 3;
+}
+
+message BackfillScheduleRequest {
+  string namespace = 1;
+  string schedule_id = 2;
+  google.protobuf.Timestamp start_time = 3;
+  google.protobuf.Timestamp end_time = 4;
+  int32 max_fires = 5;
+}
+
+message BackfillScheduleResponse {
+  int32 scheduled = 1;
+  int32 started = 2;
+  int32 skipped = 3;
+}
+
+message ScheduleResponse {
+  Schedule schedule = 1;
+}

@@ -70,7 +70,8 @@ final class TerminateWorkflowHandler {
                                         details == null ? "" : details),
                                 details,
                                 nextEventId,
-                                true));
+                                true,
+                                support.retentionMillis(execution)));
         tasks.add(HistorySupport.replicationTask(execution, List.of(terminated), now));
         state.clear();
         ExecutionUpdateRequest update =
@@ -80,6 +81,7 @@ final class TerminateWorkflowHandler {
                         .snapshot(new ExecutionSnapshot(nextEventId, state.toSnapshotJson(), now))
                         .closeStatus(WorkflowStatus.TERMINATED)
                         .closeTime(now)
+                        .retentionDays(support.retentionDaysFor(execution))
                         .build();
         support.apply(update);
     }

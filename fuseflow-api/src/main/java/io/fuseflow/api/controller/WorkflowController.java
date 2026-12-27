@@ -2,6 +2,7 @@ package io.fuseflow.api.controller;
 
 import io.fuseflow.history.engine.HistoryEngine;
 import io.fuseflow.api.support.NamespaceLookup;
+import io.fuseflow.api.support.SystemNamespaces;
 import io.fuseflow.api.support.RequestParsing;
 import io.fuseflow.history.error.HistoryException;
 import io.fuseflow.history.error.HistoryException.Code;
@@ -70,6 +71,7 @@ public class WorkflowController {
         if (body == null) {
             throw new HistoryException(Code.INVALID_ARGUMENT, "Start request body is required");
         }
+        SystemNamespaces.requireStartAllowed(namespace, body.identity());
         StartWorkflowResult result = engine.startWorkflow(startRequest(namespace, body));
         Map<String, Object> response = new LinkedHashMap<>();
         response.put("namespace", namespace.name());
@@ -147,6 +149,7 @@ public class WorkflowController {
         Map<String, Object> response = new LinkedHashMap<>();
         response.put("events", events);
         response.put("nextPageToken", history.nextPageToken());
+        response.put("archived", history.archived());
         return response;
     }
 
@@ -197,6 +200,7 @@ public class WorkflowController {
             throw new HistoryException(
                     Code.INVALID_ARGUMENT, "Signal-with-start request body is required");
         }
+        SystemNamespaces.requireStartAllowed(namespace, body.identity());
         StartWorkflowRequest start =
                 StartWorkflowRequest.builder()
                         .namespaceId(namespace.namespaceId())

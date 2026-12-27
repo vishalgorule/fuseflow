@@ -587,6 +587,24 @@ public final class MatchingEngine implements MatchingStub {
                 alert);
     }
 
+    /**
+     * Heartbeats this matching node in the service membership table.
+     */
+    public void heartbeatNode() {
+        try {
+            metadataStore.upsertNode(
+                    new io.fuseflow.persistence.spi.model.ServiceNode(
+                            nodeId(),
+                            io.fuseflow.persistence.spi.model.ServiceNode.NodeRole.MATCHING,
+                            nodeId(),
+                            clock.instant(),
+                            null));
+        } catch (RuntimeException e) {
+            org.slf4j.LoggerFactory.getLogger(MatchingEngine.class)
+                    .warn("Matching node heartbeat failed", e);
+        }
+    }
+
     void renewOwned() {
         ownership.renewAll();
     }

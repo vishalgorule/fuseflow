@@ -37,6 +37,11 @@ public interface ExecutionStore {
 
     boolean releaseShard(int shardId, String ownerId, long rangeId);
 
+    /**
+     * Returns ownership state for all shards, used by the rebalance coordinator.
+     */
+    List<ShardState> listShardStates();
+
     CurrentExecution getCurrentExecution(int shardId, UUID namespaceId, String workflowId);
 
     /**
@@ -92,8 +97,8 @@ public interface ExecutionStore {
 
     /**
      * Retention deletion. With a non-null {@code upToEventId}, deletes history and snapshots up to
-     * that event. With null, deletes the whole execution, its current pointer, tasks, and history.
-     * Returns the number of history events deleted.
+     * that event. With null, deletes the whole execution, its current pointer, tasks, history, and
+     * request ID dedupe records. Returns the number of history events deleted.
      */
     int deleteExecutionData(
             int shardId, UUID namespaceId, String workflowId, UUID runId, Long upToEventId);

@@ -95,7 +95,15 @@ final class FakeExecutionStore implements ExecutionStore {
         if (state == null || !ownerId.equals(state.ownerId()) || state.rangeId() != rangeId) {
             return false;
         }
+        shardStates.put(
+                shardId,
+                new ShardState(shardId, rangeId, null, null, Instant.now()));
         return true;
+    }
+
+    @Override
+    public List<ShardState> listShardStates() {
+        return new ArrayList<>(shardStates.values());
     }
 
     @Override
@@ -293,7 +301,10 @@ final class FakeExecutionStore implements ExecutionStore {
                         .parentWorkflowId(existing.parentWorkflowId())
                         .rootWorkflowId(existing.rootWorkflowId())
                         .requestId(existing.requestId())
-                        .retentionDays(existing.retentionDays())
+                        .retentionDays(
+                                request.retentionDays() == null
+                                        ? existing.retentionDays()
+                                        : request.retentionDays())
                         .build();
         executions.put(key, updated);
         eventLog.get(key).addAll(request.events());
@@ -396,7 +407,49 @@ final class FakeExecutionStore implements ExecutionStore {
     @Override
     public int deleteExecutionData(
             int shardId, UUID namespaceId, String workflowId, UUID runId, Long upToEventId) {
-        return 0;
+        ExecutionKey key = new ExecutionKey(shardId, namespaceId, workflowId, runId);
+        if (upToEventId != null) {
+            List<HistoryEvent> events = eventLog.get(key);
+            if (events == null) {
+                return 0;
+            }
+            List<HistoryEvent> kept = new ArrayList<>();
+            int deleted = 0;
+            for (HistoryEvent event : events) {
+                if (event.eventId() <= upToEventId) {
+                    deleted++;
+                } else {
+                    kept.add(event);
+                }
+            }
+            eventLog.put(key, kept);
+            return deleted;
+        }
+        int deleted = eventLog.getOrDefault(key, List.of()).size();
+        eventLog.remove(key);
+        snapshots.remove(key);
+        executions.remove(key);
+        WorkflowKey workflowKey = new WorkflowKey(shardId, namespaceId, workflowId);
+        CurrentExecution current = currentExecutions.get(workflowKey);
+        if (current != null && current.runId().equals(runId)) {
+            currentExecutions.remove(workflowKey);
+        }
+        LinkedHashMap<Long, ShardTask> tasks = shardTasks.get(shardId);
+        if (tasks != null) {
+            tasks.values()
+                    .removeIf(
+                            task ->
+                                    runId.equals(task.runId())
+                                            && (task.state() == ShardTaskState.DONE
+                                                    || task.state() == ShardTaskState.FAILED));
+        }
+        requestIds.entrySet()
+                .removeIf(
+                        entry ->
+                                entry.getKey().namespaceId().equals(namespaceId)
+                                        && entry.getKey().workflowId().equals(workflowId)
+                                        && runId.equals(entry.getValue().runId()));
+        return deleted;
     }
 
     ShardTask getTask(int shardId, long taskId) {

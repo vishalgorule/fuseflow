@@ -42,6 +42,11 @@ public interface VisibilityStore {
     void delete(UUID namespaceId, String workflowId, UUID runId);
 
     /**
+     * Deletes all visibility rows for a namespace (namespace deletion).
+     */
+    void deleteNamespace(UUID namespaceId);
+
+    /**
      * Returns true when any indexed visibility attribute row uses this attribute name.
      */
     default boolean isSearchAttributeInUse(String name) {

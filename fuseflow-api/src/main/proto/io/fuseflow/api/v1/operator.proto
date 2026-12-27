@@ -122,6 +122,7 @@ message DeprecateNamespaceResponse {
 
 message DeleteNamespaceRequest {
   string name = 1;
+  bool force = 2;
 }
 
 message DeleteNamespaceResponse {

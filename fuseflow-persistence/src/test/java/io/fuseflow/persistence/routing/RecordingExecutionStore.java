@@ -60,6 +60,12 @@ final class RecordingExecutionStore implements ExecutionStore {
     }
 
     @Override
+    public List<ShardState> listShardStates() {
+        calls.add("listShardStates");
+        return List.of();
+    }
+
+    @Override
     public CurrentExecution getCurrentExecution(int shardId, UUID namespaceId, String workflowId) {
         calls.add("getCurrentExecution:" + shardId);
         return null;

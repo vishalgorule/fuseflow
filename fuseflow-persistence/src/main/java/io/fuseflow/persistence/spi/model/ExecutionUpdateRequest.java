@@ -22,7 +22,8 @@ public record ExecutionUpdateRequest(
         WorkflowStatus closeStatus,
         Instant closeTime,
         String searchAttributesJson,
-        ContinuedRun continuedRun) {
+        ContinuedRun continuedRun,
+        Integer retentionDays) {
 
     public static Builder builder() {
         return new Builder();
@@ -43,6 +44,7 @@ public record ExecutionUpdateRequest(
         private Instant closeTime;
         private String searchAttributesJson;
         private ContinuedRun continuedRun;
+        private Integer retentionDays;
 
         public Builder shardId(int value) {
             this.shardId = value;
@@ -114,6 +116,11 @@ public record ExecutionUpdateRequest(
             return this;
         }
 
+        public Builder retentionDays(Integer value) {
+            this.retentionDays = value;
+            return this;
+        }
+
         public ExecutionUpdateRequest build() {
             return new ExecutionUpdateRequest(
                     shardId,
@@ -129,7 +136,8 @@ public record ExecutionUpdateRequest(
                     closeStatus,
                     closeTime,
                     searchAttributesJson,
-                    continuedRun);
+                    continuedRun,
+                    retentionDays);
         }
     }
 }

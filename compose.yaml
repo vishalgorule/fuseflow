@@ -43,9 +43,23 @@ services:
     ports:
       - "8080:8080"
       - "8081:8081"
+      - "9090:9090"
     depends_on:
       migrate:
         condition: service_completed_successfully
+
+  internal-worker:
+    build:
+      context: .
+      dockerfile: Dockerfile.internal-worker
+    environment:
+      FUSEFLOW_DB_URL: jdbc:postgresql://postgres:5432/fuseflow_metadata
+      FUSEFLOW_ENDPOINT: dev:9090
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      dev:
+        condition: service_started
 
 volumes:
   fuseflow-postgres:

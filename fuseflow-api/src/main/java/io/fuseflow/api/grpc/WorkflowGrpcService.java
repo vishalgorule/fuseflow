@@ -2,6 +2,7 @@ package io.fuseflow.api.grpc;
 
 import com.google.protobuf.ByteString;
 import io.fuseflow.api.support.NamespaceLookup;
+import io.fuseflow.api.support.SystemNamespaces;
 import io.fuseflow.api.support.RequestParsing;
 import io.fuseflow.history.engine.HistoryEngine;
 import io.fuseflow.history.error.HistoryException;
@@ -58,6 +59,8 @@ public class WorkflowGrpcService
             StreamObserver<io.fuseflow.api.v1.StartWorkflowExecutionResponse> responseObserver) {
         try {
             Namespace namespace = namespaceLookup.require(request.getNamespace());
+            SystemNamespaces.requireStartAllowed(
+                    namespace, GrpcSupport.blankToNull(request.getIdentity()));
             long taskTimeout = request.getWorkflowTaskTimeoutMs();
             if (taskTimeout < 0) {
                 throw new HistoryException(
@@ -249,6 +252,7 @@ public class WorkflowGrpcService
             if (history.nextPageToken() != null) {
                 response.setNextPageToken(history.nextPageToken());
             }
+            response.setArchived(history.archived());
             responseObserver.onNext(response.build());
             responseObserver.onCompleted();
         } catch (RuntimeException e) {
@@ -751,6 +755,8 @@ public class WorkflowGrpcService
                     responseObserver) {
         try {
             Namespace namespace = namespaceLookup.require(request.getNamespace());
+            SystemNamespaces.requireStartAllowed(
+                    namespace, GrpcSupport.blankToNull(request.getIdentity()));
             long taskTimeout = request.getWorkflowTaskTimeoutMs();
             if (taskTimeout < 0) {
                 throw new HistoryException(

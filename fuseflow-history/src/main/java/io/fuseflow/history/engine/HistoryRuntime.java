@@ -56,6 +56,7 @@ public final class HistoryRuntime implements AutoCloseable {
         long now = System.nanoTime();
         if (now - lastRenewNanos >= renewInterval.toNanos()) {
             lastRenewNanos = now;
+            engine.heartbeatNode();
             engine.renewOwnedShards();
         }
         engine.processShardTasksOnce();

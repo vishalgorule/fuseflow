@@ -17,10 +17,13 @@ import io.fuseflow.history.model.TaskQueueDescription;
 import io.fuseflow.history.model.WorkflowCommand;
 import io.fuseflow.history.model.WorkflowDescription;
 import io.fuseflow.history.model.WorkflowHistory;
+import io.fuseflow.persistence.spi.ArchivalStore;
 import io.fuseflow.persistence.spi.ExecutionStore;
 import io.fuseflow.persistence.spi.MetadataStore;
+import io.fuseflow.persistence.spi.NoopArchivalStore;
 import io.fuseflow.persistence.spi.ShardMap;
 import io.fuseflow.persistence.spi.VisibilityStore;
+import io.fuseflow.persistence.spi.model.ServiceNode;
 import io.fuseflow.persistence.spi.model.CurrentExecution;
 import io.fuseflow.persistence.spi.model.TaskQueueMetadata;
 import io.fuseflow.persistence.spi.model.WorkflowStatus;
@@ -49,6 +52,8 @@ public final class HistoryEngine {
     private final ShardTaskProcessor shardTasks;
     private final SignalWorkflowHandler signals;
     private final UpdateWorkflowHandler updates;
+    private final RetentionHandler retentionHandler;
+    private final Clock clock;
 
     public HistoryEngine(
             ExecutionStore executionStore,
@@ -59,8 +64,35 @@ public final class HistoryEngine {
             String nodeId,
             Duration shardLeaseTtl,
             Clock clock) {
+        this(
+                executionStore,
+                metadataStore,
+                visibilityStore,
+                matching,
+                shardMap,
+                nodeId,
+                shardLeaseTtl,
+                clock,
+                new NoopArchivalStore(),
+                null,
+                RetentionHandler.DEFAULT_ALERT_WINDOW);
+    }
+
+    public HistoryEngine(
+            ExecutionStore executionStore,
+            MetadataStore metadataStore,
+            VisibilityStore visibilityStore,
+            MatchingStub matching,
+            ShardMap shardMap,
+            String nodeId,
+            Duration shardLeaseTtl,
+            Clock clock,
+            ArchivalStore archivalStore,
+            Duration retentionOverride,
+            Duration archiveAlertWindow) {
         Duration leaseTtl = shardLeaseTtl == null ? DEFAULT_SHARD_LEASE_TTL : shardLeaseTtl;
         Clock effectiveClock = clock == null ? Clock.systemUTC() : clock;
+        this.clock = effectiveClock;
         ShardOwnership shards = new ShardOwnership(executionStore, nodeId, leaseTtl);
         this.support =
                 new HistorySupport(
@@ -70,15 +102,18 @@ public final class HistoryEngine {
                         matching,
                         shardMap,
                         shards,
-                        effectiveClock);
+                        effectiveClock,
+                        retentionOverride);
         this.workflowStarter = new WorkflowStarter(metadataStore, support);
-        this.workflowQueries = new WorkflowQueryHandler(support);
+        this.workflowQueries = new WorkflowQueryHandler(support, archivalStore);
         this.workflowTerminator = new TerminateWorkflowHandler(support);
         UpdateCoordinator updateCoordinator = new UpdateCoordinator();
         this.workflowTasks =
                 new WorkflowTaskHandler(support, updateCoordinator, workflowQueries);
         this.activityTasks = new ActivityTaskHandler(support);
-        this.shardTasks = new ShardTaskProcessor(support);
+        this.retentionHandler =
+                new RetentionHandler(support, archivalStore, effectiveClock, archiveAlertWindow);
+        this.shardTasks = new ShardTaskProcessor(support, retentionHandler);
         this.signals = new SignalWorkflowHandler(support);
         this.updates = new UpdateWorkflowHandler(support, updateCoordinator);
     }
@@ -320,6 +355,37 @@ public final class HistoryEngine {
 
     public Map<Integer, Long> ownedShards() {
         return support.shards().ownedShards();
+    }
+
+    public List<RetentionAlert> activeAlerts() {
+        return retentionHandler.activeAlerts();
+    }
+
+    /**
+     * Archives (when enabled) and deletes one run. Used by namespace force delete.
+     */
+    public boolean purgeRun(
+            UUID namespaceId, String workflowId, UUID runId, boolean allowOpen) {
+        return retentionHandler.purge(namespaceId, workflowId, runId, allowOpen);
+    }
+
+    /**
+     * Heartbeats this history node in the service membership table.
+     */
+    public void heartbeatNode() {
+        try {
+            support.metadataStore()
+                    .upsertNode(
+                            new ServiceNode(
+                                    nodeId(),
+                                    ServiceNode.NodeRole.HISTORY,
+                                    nodeId(),
+                                    clock.instant(),
+                                    null));
+        } catch (RuntimeException e) {
+            org.slf4j.LoggerFactory.getLogger(HistoryEngine.class)
+                    .warn("History node heartbeat failed", e);
+        }
     }
 
     public String nodeId() {

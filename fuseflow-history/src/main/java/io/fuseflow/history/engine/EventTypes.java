@@ -67,6 +67,7 @@ final class EventTypes {
     public static final String SHARD_TASK_ACTIVITY_RETRY = "ActivityRetry";
     public static final String SHARD_TASK_TIMER_FIRE = "TimerFire";
     public static final String SHARD_TASK_RUN_TIMEOUT = "RunTimeout";
+    public static final String SHARD_TASK_RETENTION = "RetentionTimer";
     public static final String SHARD_TASK_START_CHILD = "StartChildWorkflow";
     public static final String SHARD_TASK_NOTIFY_PARENT = "NotifyParent";
     public static final String SHARD_TASK_PARENT_CLOSE = "ParentClose";

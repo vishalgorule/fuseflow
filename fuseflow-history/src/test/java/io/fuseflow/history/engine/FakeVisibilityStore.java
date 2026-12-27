@@ -40,4 +40,8 @@ final class FakeVisibilityStore implements VisibilityStore {
     @Override
     public void delete(UUID namespaceId, String workflowId, UUID runId) {
     }
+
+    @Override
+    public void deleteNamespace(UUID namespaceId) {
+    }
 }

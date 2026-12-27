@@ -72,6 +72,7 @@ final class HistorySupport {
     private final ShardMap shardMap;
     private final ShardOwnership shards;
     private final Clock clock;
+    private final Duration retentionOverride;
 
     HistorySupport(
             ExecutionStore executionStore,
@@ -81,6 +82,18 @@ final class HistorySupport {
             ShardMap shardMap,
             ShardOwnership shards,
             Clock clock) {
+        this(executionStore, metadataStore, visibilityStore, matching, shardMap, shards, clock, null);
+    }
+
+    HistorySupport(
+            ExecutionStore executionStore,
+            MetadataStore metadataStore,
+            VisibilityStore visibilityStore,
+            MatchingStub matching,
+            ShardMap shardMap,
+            ShardOwnership shards,
+            Clock clock,
+            Duration retentionOverride) {
         this.executionStore = executionStore;
         this.metadataStore = metadataStore;
         this.visibilityStore = visibilityStore;
@@ -88,6 +101,7 @@ final class HistorySupport {
         this.shardMap = shardMap;
         this.shards = shards;
         this.clock = clock;
+        this.retentionOverride = retentionOverride;
     }
 
     ExecutionStore executionStore() {
@@ -112,6 +126,39 @@ final class HistorySupport {
 
     Instant now() {
         return clock.instant();
+    }
+
+    Integer retentionDaysFor(ExecutionRecord execution) {
+        io.fuseflow.persistence.spi.model.Namespace namespace =
+                metadataStore.getNamespace(execution.namespaceId());
+        if (namespace != null) {
+            return namespace.retentionDays();
+        }
+        return execution.retentionDays();
+    }
+
+    long retentionMillis(ExecutionRecord execution) {
+        if (retentionOverride != null) {
+            return Math.max(0, retentionOverride.toMillis());
+        }
+        Integer days = retentionDaysFor(execution);
+        long effectiveDays = days == null ? 30 : Math.max(0, days);
+        return effectiveDays * 86_400_000L;
+    }
+
+    static ShardTask retentionTask(ExecutionRecord execution, Instant now, long retentionMs) {
+        return ShardTask.builder()
+                .shardId(execution.shardId())
+                .kind(ShardTaskKind.TIMER)
+                .type(EventTypes.SHARD_TASK_RETENTION)
+                .namespaceId(execution.namespaceId())
+                .workflowId(execution.workflowId())
+                .runId(execution.runId())
+                .visibilityTime(now.plusMillis(Math.max(0, retentionMs)))
+                .payloadJson("{}")
+                .createdAt(now)
+                .dedupeKey("timer:retention:" + execution.runId())
+                .build();
     }
 
     int shardIdFor(UUID namespaceId, String workflowId) {

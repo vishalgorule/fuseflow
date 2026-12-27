@@ -148,4 +148,91 @@ final class StubMetadataStore implements MetadataStore {
     public void putRequestIdRecord(RequestIdRecord record) {
         throw new UnsupportedOperationException();
     }
+
+    @Override
+    public io.fuseflow.persistence.spi.model.Schedule createSchedule(
+            io.fuseflow.persistence.spi.model.Schedule schedule) {
+        throw new UnsupportedOperationException();
+    }
+
+    @Override
+    public io.fuseflow.persistence.spi.model.Schedule getSchedule(
+            UUID namespaceId, String scheduleId) {
+        throw new UnsupportedOperationException();
+    }
+
+    @Override
+    public io.fuseflow.persistence.spi.model.Schedule updateSchedule(
+            io.fuseflow.persistence.spi.model.Schedule schedule, long expectedVersion) {
+        throw new UnsupportedOperationException();
+    }
+
+    @Override
+    public void updateScheduleState(
+            UUID namespaceId,
+            String scheduleId,
+            boolean paused,
+            Instant lastFireTime,
+            Instant nextFireTime) {
+        throw new UnsupportedOperationException();
+    }
+
+    @Override
+    public void deleteSchedule(UUID namespaceId, String scheduleId) {
+        throw new UnsupportedOperationException();
+    }
+
+    @Override
+    public List<io.fuseflow.persistence.spi.model.Schedule> listSchedules(UUID namespaceId) {
+        throw new UnsupportedOperationException();
+    }
+
+    @Override
+    public int countSchedules(UUID namespaceId) {
+        throw new UnsupportedOperationException();
+    }
+
+    @Override
+    public void addScheduleRun(io.fuseflow.persistence.spi.model.ScheduleRun run) {
+        throw new UnsupportedOperationException();
+    }
+
+    @Override
+    public List<io.fuseflow.persistence.spi.model.ScheduleRun> listScheduleRuns(
+            UUID namespaceId, String scheduleId, int limit) {
+        throw new UnsupportedOperationException();
+    }
+
+    @Override
+    public io.fuseflow.persistence.spi.model.ScheduleRun getScheduleRun(
+            UUID namespaceId, String scheduleId, String fireKey) {
+        throw new UnsupportedOperationException();
+    }
+
+    @Override
+    public void deleteScheduleRuns(UUID namespaceId, String scheduleId) {
+        throw new UnsupportedOperationException();
+    }
+
+    @Override
+    public void putArchiveIndex(io.fuseflow.persistence.spi.model.ArchiveIndexRecord record) {
+        throw new UnsupportedOperationException();
+    }
+
+    @Override
+    public io.fuseflow.persistence.spi.model.ArchiveIndexRecord getArchiveIndex(
+            UUID namespaceId, String workflowId, UUID runId) {
+        throw new UnsupportedOperationException();
+    }
+
+    @Override
+    public io.fuseflow.persistence.spi.model.ArchiveIndexRecord getLatestArchiveIndex(
+            java.util.UUID namespaceId, String workflowId) {
+        return null;
+    }
+
+    @Override
+    public void deleteTaskQueues(UUID namespaceId) {
+        throw new UnsupportedOperationException();
+    }
 }

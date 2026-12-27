@@ -122,6 +122,10 @@ public final class Worker implements AutoCloseable {
             ActivityRegistration registration = registerActivity(activity);
             this.activities.put(registration.typeName, registration);
         }
+        for (Object activity : builder.activityInstances) {
+            ActivityRegistration registration = registerActivity(activity);
+            this.activities.put(registration.typeName, registration);
+        }
         this.cache = new WorkflowStateCache(maxCachedWorkflows);
     }
 
@@ -558,13 +562,14 @@ public final class Worker implements AutoCloseable {
         }
         try {
             if (failureCause != null) {
-                stub.respondWorkflowTaskFailed(
+                RespondWorkflowTaskFailedRequest failedRequest =
                         RespondWorkflowTaskFailedRequest.newBuilder()
                                 .setTaskToken(taskToken)
                                 .setCause(failureCause)
                                 .setFailure(jsonBytes(failure))
                                 .setIdentity(identity)
-                                .build());
+                                .build();
+                retryTransient(() -> stub.respondWorkflowTaskFailed(failedRequest));
             } else {
                 RespondWorkflowTaskCompletedRequest.Builder request =
                         RespondWorkflowTaskCompletedRequest.newBuilder()
@@ -586,7 +591,8 @@ public final class Worker implements AutoCloseable {
                                     .setScheduleToStartTimeoutMs(stickyScheduleToStartTimeoutMs)
                                     .build());
                 }
-                stub.respondWorkflowTaskCompleted(request.build());
+                RespondWorkflowTaskCompletedRequest completedRequest = request.build();
+                retryTransient(() -> stub.respondWorkflowTaskCompleted(completedRequest));
             }
         } catch (RuntimeException e) {
             if (!isStaleToken(e) && running) {
@@ -709,12 +715,13 @@ public final class Worker implements AutoCloseable {
         String taskToken = response.getTaskToken();
         if (response.getCancelRequested()) {
             try {
-                stub.respondActivityTaskCanceled(
+                RespondActivityTaskCanceledRequest canceledRequest =
                         RespondActivityTaskCanceledRequest.newBuilder()
                                 .setTaskToken(taskToken)
                                 .setIdentity(identity)
                                 .setDetails(jsonBytes(Map.of("message", "cancel requested")))
-                                .build());
+                                .build();
+                retryTransient(() -> stub.respondActivityTaskCanceled(canceledRequest));
             } catch (RuntimeException e) {
                 if (!isStaleToken(e) && running) {
                     log.log(Level.WARNING, "Failed to report canceled activity", e);
@@ -760,7 +767,8 @@ public final class Worker implements AutoCloseable {
             if (result != null) {
                 request.setResult(jsonBytes(result));
             }
-            stub.respondActivityTaskCompleted(request.build());
+            RespondActivityTaskCompletedRequest completedRequest = request.build();
+            retryTransient(() -> stub.respondActivityTaskCompleted(completedRequest));
         } catch (InvocationTargetException e) {
             Throwable cause = e.getCause() == null ? e : e.getCause();
             respondActivityFailed(taskToken, failureData(cause));
@@ -783,12 +791,13 @@ public final class Worker implements AutoCloseable {
 
     private void respondActivityFailed(String taskToken, Object failure) {
         try {
-            stub.respondActivityTaskFailed(
+            RespondActivityTaskFailedRequest failedRequest =
                     RespondActivityTaskFailedRequest.newBuilder()
                             .setTaskToken(taskToken)
                             .setFailure(jsonBytes(failure))
                             .setIdentity(identity)
-                            .build());
+                            .build();
+            retryTransient(() -> stub.respondActivityTaskFailed(failedRequest));
         } catch (RuntimeException e) {
             if (!isStaleToken(e) && running) {
                 log.log(Level.WARNING, "Failed to report activity failure", e);
@@ -814,7 +823,17 @@ public final class Worker implements AutoCloseable {
     }
 
     private static ActivityRegistration registerActivity(Class<?> implementation) {
-        Object instance = instantiate(implementation);
+        return registerActivity(instantiate(implementation), implementation);
+    }
+
+    private static ActivityRegistration registerActivity(Object instance) {
+        if (instance == null) {
+            throw new IllegalArgumentException("activity instance is required");
+        }
+        return registerActivity(instance, instance.getClass());
+    }
+
+    private static ActivityRegistration registerActivity(Object instance, Class<?> implementation) {
         Map<String, Method> methods = new LinkedHashMap<>();
         for (Method method : implementation.getMethods()) {
             if (hasActivityMethod(implementation, method)) {
@@ -940,6 +959,22 @@ public final class Worker implements AutoCloseable {
         return result;
     }
 
+    private void retryTransient(Runnable call) {
+        for (int attempt = 0; ; attempt++) {
+            try {
+                call.run();
+                return;
+            } catch (StatusRuntimeException e) {
+                if (!running
+                        || attempt >= 4
+                        || e.getStatus().getCode() != io.grpc.Status.Code.UNAVAILABLE) {
+                    throw e;
+                }
+                sleepQuietly(20L * (attempt + 1));
+            }
+        }
+    }
+
     private static boolean isStaleToken(RuntimeException error) {
         if (error instanceof StatusRuntimeException status) {
             return status.getStatus().getCode() == io.grpc.Status.Code.FAILED_PRECONDITION
@@ -1035,6 +1070,7 @@ public final class Worker implements AutoCloseable {
         private Duration shutdownTimeout = Duration.ofSeconds(30);
         private final List<Class<?>> workflowClasses = new ArrayList<>();
         private final List<Class<?>> activityClasses = new ArrayList<>();
+        private final List<Object> activityInstances = new ArrayList<>();
 
         private Builder() {
         }
@@ -1120,6 +1156,14 @@ public final class Worker implements AutoCloseable {
 
         public Builder addActivity(Class<?> activityImplementation) {
             this.activityClasses.add(activityImplementation);
+            return this;
+        }
+
+        public Builder addActivity(Object activityInstance) {
+            if (activityInstance == null) {
+                throw new IllegalArgumentException("activity instance is required");
+            }
+            this.activityInstances.add(activityInstance);
             return this;
         }
 
