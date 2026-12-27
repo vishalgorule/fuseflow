@@ -1,15 +1,28 @@
 package io.fuseflow.api.grpc;
 
+import io.fuseflow.api.auth.AuthEnforcer;
+import io.fuseflow.api.auth.AuthService;
 import io.fuseflow.api.namespace.NamespaceService;
 import io.fuseflow.api.service.SearchAttributeService;
+import io.fuseflow.api.service.TaskQueueService;
+import io.fuseflow.contracts.error.HistoryException;
+import io.fuseflow.contracts.error.HistoryException.Code;
+import io.fuseflow.contracts.json.Json;
+import io.fuseflow.persistence.spi.MetadataStore;
 import io.fuseflow.persistence.spi.model.Namespace;
 import io.fuseflow.persistence.spi.model.SearchAttribute;
+import io.fuseflow.persistence.spi.model.ServiceNode;
+import io.fuseflow.persistence.spi.model.TaskQueueMetadata;
 
 import io.grpc.stub.StreamObserver;
 import org.springframework.stereotype.Service;
 
+import java.time.Clock;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.UUID;
 
 /**
  * gRPC OperatorService adapter. Namespace and search attribute rules live in the shared service
@@ -21,12 +34,27 @@ public class NamespaceGrpcService
 
     private final NamespaceService namespaceService;
     private final SearchAttributeService searchAttributeService;
+    private final TaskQueueService taskQueueService;
+    private final AuthService authService;
+    private final AuthEnforcer authEnforcer;
+    private final MetadataStore metadataStore;
+    private final Clock clock;
 
     public NamespaceGrpcService(
             NamespaceService namespaceService,
-            SearchAttributeService searchAttributeService) {
+            SearchAttributeService searchAttributeService,
+            TaskQueueService taskQueueService,
+            AuthService authService,
+            AuthEnforcer authEnforcer,
+            MetadataStore metadataStore,
+            Clock clock) {
         this.namespaceService = namespaceService;
         this.searchAttributeService = searchAttributeService;
+        this.taskQueueService = taskQueueService;
+        this.authService = authService;
+        this.authEnforcer = authEnforcer;
+        this.metadataStore = metadataStore;
+        this.clock = clock;
     }
 
     @Override
@@ -34,6 +62,7 @@ public class NamespaceGrpcService
             io.fuseflow.api.v1.RegisterNamespaceRequest request,
             StreamObserver<io.fuseflow.api.v1.RegisterNamespaceResponse> responseObserver) {
         try {
+            authEnforcer.requireAdmin();
             Namespace created =
                     namespaceService.create(
                             new NamespaceService.CreateCommand(
@@ -69,6 +98,7 @@ public class NamespaceGrpcService
             io.fuseflow.api.v1.DescribeNamespaceRequest request,
             StreamObserver<io.fuseflow.api.v1.DescribeNamespaceResponse> responseObserver) {
         try {
+            authEnforcer.requireAdmin();
             Namespace namespace = namespaceService.get(request.getName());
             responseObserver.onNext(
                     io.fuseflow.api.v1.DescribeNamespaceResponse.newBuilder()
@@ -85,6 +115,7 @@ public class NamespaceGrpcService
             io.fuseflow.api.v1.ListNamespacesRequest request,
             StreamObserver<io.fuseflow.api.v1.ListNamespacesResponse> responseObserver) {
         try {
+            authEnforcer.requireAdmin();
             List<io.fuseflow.api.v1.Namespace> namespaces = new ArrayList<>();
             for (Namespace namespace : namespaceService.list()) {
                 namespaces.add(toProto(namespace));
@@ -104,6 +135,7 @@ public class NamespaceGrpcService
             io.fuseflow.api.v1.UpdateNamespaceRequest request,
             StreamObserver<io.fuseflow.api.v1.UpdateNamespaceResponse> responseObserver) {
         try {
+            authEnforcer.requireAdmin();
             Namespace updated =
                     namespaceService.update(
                             request.getName(),
@@ -141,6 +173,7 @@ public class NamespaceGrpcService
             io.fuseflow.api.v1.DeprecateNamespaceRequest request,
             StreamObserver<io.fuseflow.api.v1.DeprecateNamespaceResponse> responseObserver) {
         try {
+            authEnforcer.requireAdmin();
             Namespace updated = namespaceService.deprecate(request.getName());
             responseObserver.onNext(
                     io.fuseflow.api.v1.DeprecateNamespaceResponse.newBuilder()
@@ -157,6 +190,7 @@ public class NamespaceGrpcService
             io.fuseflow.api.v1.DeleteNamespaceRequest request,
             StreamObserver<io.fuseflow.api.v1.DeleteNamespaceResponse> responseObserver) {
         try {
+            authEnforcer.requireAdmin();
             namespaceService.delete(request.getName(), request.getForce());
             responseObserver.onNext(
                     io.fuseflow.api.v1.DeleteNamespaceResponse.newBuilder().build());
@@ -171,6 +205,7 @@ public class NamespaceGrpcService
             io.fuseflow.api.v1.AddSearchAttributesRequest request,
             StreamObserver<io.fuseflow.api.v1.AddSearchAttributesResponse> responseObserver) {
         try {
+            authEnforcer.requireAdmin();
             for (io.fuseflow.api.v1.SearchAttributeDefinition definition :
                     request.getAttributesList()) {
                 searchAttributeService.register(
@@ -193,6 +228,7 @@ public class NamespaceGrpcService
             io.fuseflow.api.v1.ListSearchAttributesRequest request,
             StreamObserver<io.fuseflow.api.v1.ListSearchAttributesResponse> responseObserver) {
         try {
+            authEnforcer.requireAdmin();
             io.fuseflow.api.v1.ListSearchAttributesResponse.Builder response =
                     io.fuseflow.api.v1.ListSearchAttributesResponse.newBuilder();
             for (SearchAttribute attribute : searchAttributeService.list(null)) {
@@ -210,9 +246,155 @@ public class NamespaceGrpcService
             io.fuseflow.api.v1.RemoveSearchAttributesRequest request,
             StreamObserver<io.fuseflow.api.v1.RemoveSearchAttributesResponse> responseObserver) {
         try {
+            authEnforcer.requireAdmin();
             searchAttributeService.remove(null, request.getName());
             responseObserver.onNext(
                     io.fuseflow.api.v1.RemoveSearchAttributesResponse.newBuilder().build());
+            responseObserver.onCompleted();
+        } catch (RuntimeException e) {
+            responseObserver.onError(GrpcErrors.toStatus(e));
+        }
+    }
+
+    @Override
+    public void getWorkerVersioningRules(
+            io.fuseflow.api.v1.GetWorkerVersioningRulesRequest request,
+            StreamObserver<io.fuseflow.api.v1.GetWorkerVersioningRulesResponse> responseObserver) {
+        try {
+            authEnforcer.requireRead(request.getNamespace());
+            TaskQueueMetadata metadata =
+                    taskQueueService.getVersioningRules(request.getNamespace(), request.getTaskQueue());
+            io.fuseflow.api.v1.GetWorkerVersioningRulesResponse.Builder response =
+                    io.fuseflow.api.v1.GetWorkerVersioningRulesResponse.newBuilder();
+            if (metadata.versioningJson() != null) {
+                response.setVersioningJson(metadata.versioningJson());
+            }
+            responseObserver.onNext(response.build());
+            responseObserver.onCompleted();
+        } catch (RuntimeException e) {
+            responseObserver.onError(GrpcErrors.toStatus(e));
+        }
+    }
+
+    @Override
+    public void updateWorkerVersioningRules(
+            io.fuseflow.api.v1.UpdateWorkerVersioningRulesRequest request,
+            StreamObserver<io.fuseflow.api.v1.UpdateWorkerVersioningRulesResponse> responseObserver) {
+        try {
+            authEnforcer.requireWrite(request.getNamespace());
+            String json = request.getVersioningJson();
+            Map<String, Object> body;
+            try {
+                body = json == null || json.isBlank() ? null : Json.readMap(json);
+            } catch (RuntimeException e) {
+                throw new HistoryException(Code.INVALID_ARGUMENT, "Invalid versioning rules JSON");
+            }
+            TaskQueueMetadata metadata =
+                    taskQueueService.updateVersioningRules(
+                            request.getNamespace(), request.getTaskQueue(), body);
+            io.fuseflow.api.v1.UpdateWorkerVersioningRulesResponse.Builder response =
+                    io.fuseflow.api.v1.UpdateWorkerVersioningRulesResponse.newBuilder();
+            if (metadata.versioningJson() != null) {
+                response.setVersioningJson(metadata.versioningJson());
+            }
+            responseObserver.onNext(response.build());
+            responseObserver.onCompleted();
+        } catch (RuntimeException e) {
+            responseObserver.onError(GrpcErrors.toStatus(e));
+        }
+    }
+
+    @Override
+    public void updateTaskQueueRateLimit(
+            io.fuseflow.api.v1.UpdateTaskQueueRateLimitRequest request,
+            StreamObserver<io.fuseflow.api.v1.UpdateTaskQueueRateLimitResponse> responseObserver) {
+        try {
+            authEnforcer.requireWrite(request.getNamespace());
+            Map<String, Object> body = new LinkedHashMap<>();
+            if (request.hasRateLimitOpsPerSec()) {
+                body.put("rateLimitOpsPerSec", request.getRateLimitOpsPerSec());
+            }
+            TaskQueueMetadata metadata =
+                    taskQueueService.updateRateLimit(
+                            request.getNamespace(), request.getTaskQueue(), body);
+            io.fuseflow.api.v1.UpdateTaskQueueRateLimitResponse.Builder response =
+                    io.fuseflow.api.v1.UpdateTaskQueueRateLimitResponse.newBuilder();
+            if (metadata.rateLimitOpsPerSec() != null) {
+                response.setRateLimitOpsPerSec(metadata.rateLimitOpsPerSec());
+            }
+            responseObserver.onNext(response.build());
+            responseObserver.onCompleted();
+        } catch (RuntimeException e) {
+            responseObserver.onError(GrpcErrors.toStatus(e));
+        }
+    }
+
+    @Override
+    public void describeCluster(
+            io.fuseflow.api.v1.DescribeClusterRequest request,
+            StreamObserver<io.fuseflow.api.v1.DescribeClusterResponse> responseObserver) {
+        try {
+            authEnforcer.requireAdmin();
+            var metadata = metadataStore.getClusterMetadata();
+            io.fuseflow.api.v1.DescribeClusterResponse.Builder response =
+                    io.fuseflow.api.v1.DescribeClusterResponse.newBuilder()
+                            .setShardCount(metadata == null ? 0 : metadata.shardCount())
+                            .setStoreBackend("postgres");
+            for (ServiceNode node :
+                    metadataStore.listLiveNodes(clock.instant().minusSeconds(60))) {
+                response.addNodes(
+                        io.fuseflow.api.v1.ServiceNodeInfo.newBuilder()
+                                .setNodeId(node.nodeId())
+                                .setRole(node.role().name())
+                                .setAddress(node.address())
+                                .setHeartbeatAt(GrpcSupport.timestamp(node.heartbeatAt()))
+                                .build());
+            }
+            responseObserver.onNext(response.build());
+            responseObserver.onCompleted();
+        } catch (RuntimeException e) {
+            responseObserver.onError(GrpcErrors.toStatus(e));
+        }
+    }
+
+    @Override
+    public void createApiKey(
+            io.fuseflow.api.v1.CreateApiKeyRequest request,
+            StreamObserver<io.fuseflow.api.v1.CreateApiKeyResponse> responseObserver) {
+        try {
+            authEnforcer.requireAdmin();
+            AuthService.CreatedApiKey created =
+                    authService.createApiKey(request.getNamespace(), request.getScope());
+            io.fuseflow.api.v1.CreateApiKeyResponse.Builder response =
+                    io.fuseflow.api.v1.CreateApiKeyResponse.newBuilder()
+                            .setKeyId(created.keyId().toString())
+                            .setApiKey(created.apiKey())
+                            .setScope(created.scope());
+            if (created.namespace() != null) {
+                response.setNamespace(created.namespace());
+            }
+            responseObserver.onNext(response.build());
+            responseObserver.onCompleted();
+        } catch (RuntimeException e) {
+            responseObserver.onError(GrpcErrors.toStatus(e));
+        }
+    }
+
+    @Override
+    public void revokeApiKey(
+            io.fuseflow.api.v1.RevokeApiKeyRequest request,
+            StreamObserver<io.fuseflow.api.v1.RevokeApiKeyResponse> responseObserver) {
+        try {
+            authEnforcer.requireAdmin();
+            UUID keyId;
+            try {
+                keyId = UUID.fromString(request.getKeyId());
+            } catch (IllegalArgumentException e) {
+                throw new HistoryException(Code.INVALID_ARGUMENT, "Invalid key ID");
+            }
+            authService.revokeApiKey(keyId);
+            responseObserver.onNext(
+                    io.fuseflow.api.v1.RevokeApiKeyResponse.newBuilder().build());
             responseObserver.onCompleted();
         } catch (RuntimeException e) {
             responseObserver.onError(GrpcErrors.toStatus(e));

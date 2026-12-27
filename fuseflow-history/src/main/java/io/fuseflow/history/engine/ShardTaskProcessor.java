@@ -177,7 +177,8 @@ final class ShardTaskProcessor {
                                         Json.longValue(
                                                 payload,
                                                 HistoryFields.WORKFLOW_TASK_TIMEOUT_MS,
-                                                HistorySupport.DEFAULT_WORKFLOW_TASK_TIMEOUT_MS)));
+                                                HistorySupport.DEFAULT_WORKFLOW_TASK_TIMEOUT_MS),
+                                        Json.string(payload, HistoryFields.BUILD_ID)));
                 if (stickyQueueName != null && !stickyQueueName.isBlank()) {
                     appendStickyScheduleToStartTimer(
                             task, scheduledEventId, attempt, stickyTimeoutMs);

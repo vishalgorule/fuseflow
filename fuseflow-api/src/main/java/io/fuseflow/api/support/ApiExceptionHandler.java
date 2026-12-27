@@ -36,6 +36,7 @@ public class ApiExceptionHandler {
                     case DEADLINE_EXCEEDED -> HttpStatus.GATEWAY_TIMEOUT;
                     case UNAVAILABLE, OWNER_MISMATCH -> HttpStatus.SERVICE_UNAVAILABLE;
                     case NONDETERMINISTIC -> HttpStatus.CONFLICT;
+                    case UNAUTHENTICATED -> HttpStatus.UNAUTHORIZED;
                     case PERMISSION_DENIED -> HttpStatus.FORBIDDEN;
                     case UNIMPLEMENTED -> HttpStatus.NOT_IMPLEMENTED;
                 };

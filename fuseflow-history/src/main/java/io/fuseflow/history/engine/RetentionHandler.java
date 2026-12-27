@@ -301,7 +301,8 @@ final class RetentionHandler {
         if (!state.alerted && !now.isBefore(state.firstFailureAt.plus(alertWindow))) {
             state.alerted = true;
             log.error(
-                    "Archival failure alert: retention for namespace={} workflow={} run={} failed {}"
+                    "Archival failure alert: runbook=docs/runbooks.md#retention-deletion-paused-by-archive-failure"
+                            + " namespace={} workflow={} run={} failed {}"
                             + " time(s) since {}; last error: {}",
                     state.namespaceId,
                     state.workflowId,

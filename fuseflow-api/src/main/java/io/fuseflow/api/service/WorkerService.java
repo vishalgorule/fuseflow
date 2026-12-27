@@ -2,6 +2,7 @@ package io.fuseflow.api.service;
 
 import io.fuseflow.api.client.HistoryClient;
 import io.fuseflow.api.support.NamespaceLookup;
+import io.fuseflow.api.support.PayloadLimits;
 import io.fuseflow.contracts.error.HistoryException;
 import io.fuseflow.contracts.error.HistoryException.Code;
 import io.fuseflow.contracts.model.PollActivityTaskRequest;
@@ -52,6 +53,7 @@ public class WorkerService {
             String namespaceName, WorkerCommands.RespondWorkflow command) {
         requireNamespaceIfPresent(namespaceName);
         requireBody(command);
+        PayloadLimits.check(command.commands(), "commands");
         historyClient.respondWorkflowTaskCompleted(
                 command.taskToken(),
                 command.commands() == null ? List.of() : command.commands(),
@@ -63,6 +65,8 @@ public class WorkerService {
             String namespaceName, WorkerCommands.RespondQuery command) {
         requireNamespaceIfPresent(namespaceName);
         requireBody(command);
+        PayloadLimits.check(command.result(), "result");
+        PayloadLimits.check(command.failure(), "failure");
         historyClient.respondQueryTaskCompleted(
                 command.queryId(), command.result(), command.failure());
     }
@@ -71,6 +75,7 @@ public class WorkerService {
             String namespaceName, WorkerCommands.FailWorkflow command) {
         requireNamespaceIfPresent(namespaceName);
         requireBody(command);
+        PayloadLimits.check(command.failure(), "failure");
         historyClient.respondWorkflowTaskFailed(
                 command.taskToken(), command.cause(), command.failure(), command.identity());
     }
@@ -93,6 +98,7 @@ public class WorkerService {
             String namespaceName, WorkerCommands.CompleteActivity command) {
         requireNamespaceIfPresent(namespaceName);
         requireBody(command);
+        PayloadLimits.check(command.result(), "result");
         historyClient.respondActivityTaskCompleted(command.taskToken(), command.result());
     }
 
@@ -100,6 +106,7 @@ public class WorkerService {
             String namespaceName, WorkerCommands.FailActivity command) {
         requireNamespaceIfPresent(namespaceName);
         requireBody(command);
+        PayloadLimits.check(command.failure(), "failure");
         historyClient.respondActivityTaskFailed(
                 command.taskToken(), command.failure(), command.identity());
     }
@@ -108,6 +115,7 @@ public class WorkerService {
             String namespaceName, WorkerCommands.CancelActivity command) {
         requireNamespaceIfPresent(namespaceName);
         requireBody(command);
+        PayloadLimits.check(command.details(), "details");
         historyClient.respondActivityTaskCanceled(
                 command.taskToken(), command.details(), command.identity());
     }
@@ -116,6 +124,7 @@ public class WorkerService {
             String namespaceName, WorkerCommands.Heartbeat command) {
         requireNamespaceIfPresent(namespaceName);
         requireBody(command);
+        PayloadLimits.check(command.details(), "details");
         return historyClient.recordActivityTaskHeartbeat(
                 command.taskToken(), command.details());
     }
@@ -124,6 +133,7 @@ public class WorkerService {
             String namespaceName, WorkerCommands.CompleteActivityById command) {
         Namespace namespace = requireNamespace(namespaceName);
         requireBody(command);
+        PayloadLimits.check(command.result(), "result");
         historyClient.respondActivityTaskCompletedById(
                 namespace.namespaceId(),
                 command.workflowId(),
@@ -136,6 +146,7 @@ public class WorkerService {
             String namespaceName, WorkerCommands.FailActivityById command) {
         Namespace namespace = requireNamespace(namespaceName);
         requireBody(command);
+        PayloadLimits.check(command.failure(), "failure");
         historyClient.respondActivityTaskFailedById(
                 namespace.namespaceId(),
                 command.workflowId(),
@@ -149,6 +160,7 @@ public class WorkerService {
             String namespaceName, WorkerCommands.CancelActivityById command) {
         Namespace namespace = requireNamespace(namespaceName);
         requireBody(command);
+        PayloadLimits.check(command.details(), "details");
         historyClient.respondActivityTaskCanceledById(
                 namespace.namespaceId(),
                 command.workflowId(),

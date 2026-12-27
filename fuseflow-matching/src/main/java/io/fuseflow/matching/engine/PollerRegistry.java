@@ -96,4 +96,16 @@ final class PollerRegistry {
         }
         return false;
     }
+
+    boolean hasActiveBuildPollers(
+            UUID namespaceId, String queueName, String buildId, Instant now) {
+        for (PollerInfo poller : list(namespaceId, queueName, now)) {
+            if (!poller.sticky()
+                    && buildId != null
+                    && buildId.equals(poller.buildId())) {
+                return true;
+            }
+        }
+        return false;
+    }
 }

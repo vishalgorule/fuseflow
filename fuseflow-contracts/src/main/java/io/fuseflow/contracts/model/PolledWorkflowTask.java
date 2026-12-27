@@ -31,7 +31,8 @@ public record PolledWorkflowTask(
         String nextPageToken,
         List<PendingUpdate> pendingUpdates,
         boolean cancelRequested,
-        QueryTask query) {
+        QueryTask query,
+        String buildId) {
 
     public PolledWorkflowTask {
         pendingUpdates = pendingUpdates == null ? List.of() : List.copyOf(pendingUpdates);
@@ -71,6 +72,7 @@ public record PolledWorkflowTask(
                 null,
                 List.of(),
                 false,
+                null,
                 null);
     }
 

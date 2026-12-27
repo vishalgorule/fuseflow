@@ -68,7 +68,7 @@ final class SignalWorkflowHandler {
         state.apply(signaled);
         List<ShardTask> tasks =
                 new ArrayList<>(
-                        WorkflowTaskScheduler.scheduleIfAbsent(shardId, execution, state, events, now));
+                        WorkflowTaskScheduler.scheduleIfAbsent(support, execution, state, events, now));
         tasks.add(HistorySupport.replicationTask(execution, events, now));
         long lastEventId = HistorySupport.lastEventId(events);
         ExecutionUpdateRequest update =
@@ -114,7 +114,7 @@ final class SignalWorkflowHandler {
         state.apply(cancelRequested);
         List<ShardTask> tasks =
                 new ArrayList<>(
-                        WorkflowTaskScheduler.scheduleIfAbsent(shardId, execution, state, events, now));
+                        WorkflowTaskScheduler.scheduleIfAbsent(support, execution, state, events, now));
         tasks.add(HistorySupport.replicationTask(execution, events, now));
         long lastEventId = HistorySupport.lastEventId(events);
         ExecutionUpdateRequest update =

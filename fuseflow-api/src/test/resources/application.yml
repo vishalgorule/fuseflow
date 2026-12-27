@@ -1,0 +1,65 @@
+spring:
+  lifecycle:
+    timeout-per-shutdown-phase: 30s
+  application:
+    name: fuseflow-api
+  grpc:
+    server:
+      port: ${FUSEFLOW_GRPC_PORT:9090}
+  datasource:
+    url: ${FUSEFLOW_DB_URL:jdbc:postgresql://localhost:5432/fuseflow_metadata}
+    username: ${FUSEFLOW_DB_USER:fuseflow}
+    password: ${FUSEFLOW_DB_PASSWORD:fuseflow}
+
+fuseflow:
+  shard-count: ${FUSEFLOW_SHARD_COUNT:4096}
+  execution:
+    group-id: ${FUSEFLOW_EXECUTION_GROUP_ID:exec-1}
+  migrate-on-start: ${FUSEFLOW_MIGRATE_ON_START:false}
+  bootstrap-topology-on-start: ${FUSEFLOW_BOOTSTRAP_TOPOLOGY_ON_START:true}
+  auth:
+    enabled: false
+    jwt-secret: ${FUSEFLOW_JWT_SECRET:fuseflow-local-dev-jwt-secret-change-before-production}
+    session-ttl: ${FUSEFLOW_SESSION_TTL:15m}
+    refresh-ttl: ${FUSEFLOW_REFRESH_TTL:30d}
+    api-key-rate-limit-rps: ${FUSEFLOW_API_KEY_RATE_LIMIT_RPS:200}
+    login-max-attempts: ${FUSEFLOW_LOGIN_MAX_ATTEMPTS:10}
+    login-window: ${FUSEFLOW_LOGIN_WINDOW:60s}
+    bootstrap-admin-username: ${FUSEFLOW_BOOTSTRAP_ADMIN_USERNAME:}
+    bootstrap-admin-password: ${FUSEFLOW_BOOTSTRAP_ADMIN_PASSWORD:}
+  history:
+    endpoint: ${FUSEFLOW_HISTORY_ENDPOINT:localhost:9091}
+    inprocess-name: ${FUSEFLOW_HISTORY_INPROCESS_NAME:}
+    rpc-timeout: ${FUSEFLOW_HISTORY_RPC_TIMEOUT:30s}
+  matching:
+    endpoint: ${FUSEFLOW_MATCHING_ENDPOINT:localhost:9092}
+    inprocess-name: ${FUSEFLOW_MATCHING_INPROCESS_NAME:}
+    rpc-timeout: ${FUSEFLOW_MATCHING_RPC_TIMEOUT:30s}
+
+logging:
+  pattern:
+    correlation: "[requestId:%X{requestId:-}] "
+
+server:
+  shutdown: graceful
+  port: ${FUSEFLOW_API_PORT:8080}
+
+management:
+  server:
+    port: ${FUSEFLOW_MANAGEMENT_PORT:8081}
+  endpoints:
+    web:
+      base-path: /
+      exposure:
+        include: health,info,metrics,prometheus
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      group:
+        liveness:
+          additional-path: management:/healthz
+          include: livenessState
+        readiness:
+          additional-path: management:/readyz
+          include: readinessState

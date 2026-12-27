@@ -1,5 +1,6 @@
 package io.fuseflow.api.client;
 
+import io.fuseflow.api.metrics.TracePropagationInterceptor;
 import io.fuseflow.contracts.json.Json;
 import io.fuseflow.contracts.model.TaskQueueDescription;
 import io.fuseflow.contracts.rpc.InternalRpc;
@@ -31,7 +32,9 @@ public final class GrpcMatchingClient implements MatchingClient, AutoCloseable {
 
     public GrpcMatchingClient(ManagedChannel channel, Duration rpcTimeout) {
         this.channel = channel;
-        this.stub = MatchingServiceGrpc.newBlockingStub(channel);
+        this.stub =
+                MatchingServiceGrpc.newBlockingStub(channel)
+                        .withInterceptors(new TracePropagationInterceptor());
         this.rpcTimeout = rpcTimeout == null ? DEFAULT_TIMEOUT : rpcTimeout;
     }
 

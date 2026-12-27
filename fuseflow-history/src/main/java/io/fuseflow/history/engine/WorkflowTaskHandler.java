@@ -126,6 +126,14 @@ final class WorkflowTaskHandler {
                         support.matching().ack(task);
                         break;
                     }
+                    String taskBuildId = Json.string(payload, MatchingFields.BUILD_ID);
+                    if (taskBuildId != null
+                            && !taskBuildId.isBlank()
+                            && (request.buildId() == null
+                                    || !taskBuildId.equals(request.buildId()))) {
+                        support.matching().ack(task);
+                        break;
+                    }
                     Instant now = support.now();
                     long startedEventId;
                     if (open.started()) {
@@ -254,7 +262,8 @@ final class WorkflowTaskHandler {
                                     nextPageToken,
                                     pendingUpdates,
                                     state.cancelRequested(),
-                                    null));
+                                    null,
+                                    taskBuildId != null ? taskBuildId : execution.buildId()));
                 } catch (HistoryException e) {
                     if ((e.code() == Code.UNAVAILABLE || e.code() == Code.OWNER_MISMATCH)
                             && System.nanoTime() < deadlineNanos) {
@@ -335,7 +344,8 @@ final class WorkflowTaskHandler {
                         null,
                         List.of(),
                         false,
-                        query));
+                        query,
+                        execution.buildId()));
     }
 
     WorkflowHistory historyForTask(String taskToken, String nextPageToken) {
@@ -488,7 +498,7 @@ final class WorkflowTaskHandler {
             if (unreadEvents || !state.pendingUpdateRequests().isEmpty()) {
                 tasks.addAll(
                         WorkflowTaskScheduler.scheduleIfAbsent(
-                                context.shardId(), execution, state, events, now));
+                                support, execution, state, events, now));
             }
         }
 
@@ -550,7 +560,7 @@ final class WorkflowTaskHandler {
         List<ShardTask> tasks =
                 new ArrayList<>(
                         WorkflowTaskScheduler.scheduleNext(
-                                context.shardId(),
+                                support,
                                 execution,
                                 state,
                                 events,
@@ -620,7 +630,7 @@ final class WorkflowTaskHandler {
         List<ShardTask> tasks =
                 new ArrayList<>(
                         WorkflowTaskScheduler.scheduleNext(
-                                shardId,
+                                support,
                                 execution,
                                 state,
                                 events,
@@ -690,7 +700,7 @@ final class WorkflowTaskHandler {
         List<ShardTask> tasks =
                 new ArrayList<>(
                         WorkflowTaskScheduler.scheduleNext(
-                                shardId,
+                                support,
                                 execution,
                                 state,
                                 events,

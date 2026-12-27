@@ -205,7 +205,8 @@ final class WorkflowQueryHandler {
                                     queryId,
                                     queryType,
                                     queryArgs,
-                                    strong));
+                                    strong,
+                                    execution.buildId()));
         } catch (RuntimeException e) {
             pendingQueries.remove(queryId);
             throw e;

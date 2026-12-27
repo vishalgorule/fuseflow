@@ -1,0 +1,62 @@
+groups:
+  - name: fuseflow
+    rules:
+      - alert: TaskQueueBacklogWithNoPollers
+        expr: fuseflow_matching_ready_backlog > 0 and fuseflow_matching_active_pollers == 0
+        for: 60s
+        annotations:
+          runbook: docs/runbooks.md#task-queue-with-no-poller
+      - alert: WorkflowTaskFailures
+        expr: increase(fuseflow_history_workflow_task_failures_total[60s]) >= 3
+        annotations:
+          runbook: docs/runbooks.md#stuck-workflow
+      - alert: HistoryShardOwnershipGap
+        expr: fuseflow_history_owned_shards == 0
+        for: 30s
+        annotations:
+          runbook: docs/runbooks.md#shard-owner-failure-and-rebalance
+      - alert: HistoryShardTaskBacklog
+        expr: fuseflow_history_oldest_shard_task_age_seconds > 60
+        annotations:
+          runbook: docs/runbooks.md#shard-owner-failure-and-rebalance
+      - alert: MatchingDispatchDelay
+        expr: histogram_quantile(0.99, rate(fuseflow_matching_dispatch_latency_seconds_bucket[5m])) > 1
+        for: 5m
+        annotations:
+          runbook: docs/runbooks.md#matching-partition-failure
+      - alert: VisibilityLag
+        expr: histogram_quantile(0.99, rate(fuseflow_visibility_write_lag_seconds_bucket[5m])) > 5
+        for: 5m
+        annotations:
+          runbook: docs/runbooks.md#visibility-lag-or-visibility-store-outage
+      - alert: RetentionArchiveFailure
+        expr: fuseflow_history_archive_failures_total > 0
+        for: 5m
+        annotations:
+          runbook: docs/runbooks.md#retention-deletion-paused-by-archive-failure
+      - alert: NamespaceQuotaSaturation
+        expr: rate(fuseflow_api_throttled_requests_total[10m]) / rate(fuseflow_api_requests_total[10m]) > 0.10
+        for: 10m
+        annotations:
+          runbook: docs/runbooks.md#namespace-noisy-neighbor-and-quota-change
+      - alert: PostgresReplicationLag
+        expr: fuseflow_store_replication_lag_seconds > 10
+        annotations:
+          runbook: docs/runbooks.md#store-failover-and-shard-group-failover
+      - alert: VersionedBuildWithNoPollers
+        expr: fuseflow_matching_version_ready_backlog{unpolled="true"} > 0
+        for: 60s
+        annotations:
+          runbook: docs/runbooks.md#wrong-build-id
+      - alert: HistoryTooLarge
+        expr: increase(fuseflow_history_history_too_large_total[5m]) > 0
+        annotations:
+          runbook: docs/runbooks.md#stuck-workflow
+      - alert: ShardMoveFailedOrStalled
+        expr: fuseflow_shard_moves_failed > 0
+        annotations:
+          runbook: docs/runbooks.md#adding-a-shard-group-and-moving-shards
+      - alert: PlacementMismatch
+        expr: increase(fuseflow_history_owner_mismatch_total[5m]) > 0
+        annotations:
+          runbook: docs/runbooks.md#rolling-upgrade-rollback

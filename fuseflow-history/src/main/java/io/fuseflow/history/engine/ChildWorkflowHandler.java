@@ -164,7 +164,7 @@ final class ChildWorkflowHandler {
         List<ShardTask> tasks =
                 new ArrayList<>(
                         WorkflowTaskScheduler.scheduleIfAbsent(
-                                parentShard, parent, state, events, now));
+                                support, parent, state, events, now));
         tasks.add(HistorySupport.replicationTask(parent, events, now));
         long lastEventId = HistorySupport.lastEventId(events);
         support.apply(
@@ -212,7 +212,7 @@ final class ChildWorkflowHandler {
         List<ShardTask> tasks =
                 new ArrayList<>(
                         WorkflowTaskScheduler.scheduleIfAbsent(
-                                parentShard, parent, state, events, now));
+                                support, parent, state, events, now));
         tasks.add(HistorySupport.replicationTask(parent, events, now));
         long lastEventId = HistorySupport.lastEventId(events);
         support.apply(
@@ -286,7 +286,7 @@ final class ChildWorkflowHandler {
         List<ShardTask> tasks =
                 new ArrayList<>(
                         WorkflowTaskScheduler.scheduleIfAbsent(
-                                parentShard, parent, state, events, now));
+                                support, parent, state, events, now));
         tasks.add(HistorySupport.replicationTask(parent, events, now));
         long lastEventId = HistorySupport.lastEventId(events);
         support.apply(
@@ -354,7 +354,7 @@ final class ChildWorkflowHandler {
             List<ShardTask> tasks =
                     new ArrayList<>(
                             WorkflowTaskScheduler.scheduleIfAbsent(
-                                    childShard, child, state, events, now));
+                                    support, child, state, events, now));
             tasks.add(HistorySupport.replicationTask(child, events, now));
             long lastEventId = HistorySupport.lastEventId(events);
             support.apply(

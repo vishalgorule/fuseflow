@@ -1,0 +1,48 @@
+{
+  "title": "FuseFlow Overview",
+  "uid": "fuseflow-overview",
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "30s",
+  "panels": [
+    {
+      "type": "timeseries",
+      "title": "API requests by namespace",
+      "targets": [
+        {
+          "expr": "sum by (namespace) (rate(fuseflow_api_requests_total[1m]))",
+          "legendFormat": "{{namespace}}"
+        }
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "Throttled API requests",
+      "targets": [
+        {
+          "expr": "sum by (namespace) (rate(fuseflow_api_throttled_requests_total[1m]))",
+          "legendFormat": "{{namespace}}"
+        }
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "Matching ready backlog",
+      "targets": [
+        {
+          "expr": "sum by (namespace, queue) (fuseflow_matching_ready_backlog)"
+        }
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "History transitions",
+      "targets": [
+        {
+          "expr": "sum(rate(fuseflow_history_transitions_total[1m]))"
+        }
+      ]
+    }
+  ]
+}

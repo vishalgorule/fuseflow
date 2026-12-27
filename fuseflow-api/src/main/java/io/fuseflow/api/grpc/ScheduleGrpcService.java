@@ -1,5 +1,6 @@
 package io.fuseflow.api.grpc;
 
+import io.fuseflow.api.auth.AuthEnforcer;
 import io.fuseflow.api.namespace.NamespaceService;
 import io.fuseflow.api.schedule.ScheduleManager;
 import io.fuseflow.contracts.json.Json;
@@ -25,11 +26,15 @@ public class ScheduleGrpcService
 
     private final ScheduleManager scheduleManager;
     private final NamespaceService namespaceService;
+    private final AuthEnforcer authEnforcer;
 
     public ScheduleGrpcService(
-            ScheduleManager scheduleManager, NamespaceService namespaceService) {
+            ScheduleManager scheduleManager,
+            NamespaceService namespaceService,
+            AuthEnforcer authEnforcer) {
         this.scheduleManager = scheduleManager;
         this.namespaceService = namespaceService;
+        this.authEnforcer = authEnforcer;
     }
 
     @Override
@@ -37,6 +42,7 @@ public class ScheduleGrpcService
             io.fuseflow.api.v1.CreateScheduleRequest request,
             StreamObserver<io.fuseflow.api.v1.ScheduleResponse> responseObserver) {
         try {
+            authEnforcer.requireWrite(request.getNamespace());
             ScheduleManager.ScheduleView view =
                     scheduleManager.create(
                             request.getNamespace(),
@@ -64,6 +70,7 @@ public class ScheduleGrpcService
             io.fuseflow.api.v1.DescribeScheduleRequest request,
             StreamObserver<io.fuseflow.api.v1.DescribeScheduleResponse> responseObserver) {
         try {
+            authEnforcer.requireRead(request.getNamespace());
             ScheduleManager.ScheduleView view =
                     scheduleManager.describe(
                             request.getNamespace(),
@@ -84,6 +91,7 @@ public class ScheduleGrpcService
             io.fuseflow.api.v1.ListSchedulesRequest request,
             StreamObserver<io.fuseflow.api.v1.ListSchedulesResponse> responseObserver) {
         try {
+            authEnforcer.requireRead(request.getNamespace());
             io.fuseflow.api.v1.ListSchedulesResponse.Builder response =
                     io.fuseflow.api.v1.ListSchedulesResponse.newBuilder();
             for (Schedule schedule : scheduleManager.list(request.getNamespace())) {
@@ -101,6 +109,7 @@ public class ScheduleGrpcService
             io.fuseflow.api.v1.UpdateScheduleRequest request,
             StreamObserver<io.fuseflow.api.v1.ScheduleResponse> responseObserver) {
         try {
+            authEnforcer.requireWrite(request.getNamespace());
             Schedule schedule =
                     scheduleManager.update(
                             request.getNamespace(),
@@ -126,6 +135,7 @@ public class ScheduleGrpcService
             io.fuseflow.api.v1.PatchScheduleRequest request,
             StreamObserver<io.fuseflow.api.v1.ScheduleResponse> responseObserver) {
         try {
+            authEnforcer.requireWrite(request.getNamespace());
             Schedule schedule =
                     scheduleManager.patch(
                             request.getNamespace(),
@@ -151,6 +161,7 @@ public class ScheduleGrpcService
             io.fuseflow.api.v1.DeleteScheduleRequest request,
             StreamObserver<io.fuseflow.api.v1.DeleteScheduleResponse> responseObserver) {
         try {
+            authEnforcer.requireWrite(request.getNamespace());
             scheduleManager.delete(request.getNamespace(), request.getScheduleId());
             responseObserver.onNext(
                     io.fuseflow.api.v1.DeleteScheduleResponse.newBuilder().build());
@@ -165,6 +176,7 @@ public class ScheduleGrpcService
             io.fuseflow.api.v1.PauseScheduleRequest request,
             StreamObserver<io.fuseflow.api.v1.ScheduleResponse> responseObserver) {
         try {
+            authEnforcer.requireWrite(request.getNamespace());
             respondSchedule(
                     responseObserver,
                     scheduleManager.pause(request.getNamespace(), request.getScheduleId()));
@@ -178,6 +190,7 @@ public class ScheduleGrpcService
             io.fuseflow.api.v1.UnpauseScheduleRequest request,
             StreamObserver<io.fuseflow.api.v1.ScheduleResponse> responseObserver) {
         try {
+            authEnforcer.requireWrite(request.getNamespace());
             respondSchedule(
                     responseObserver,
                     scheduleManager.unpause(request.getNamespace(), request.getScheduleId()));
@@ -191,6 +204,7 @@ public class ScheduleGrpcService
             io.fuseflow.api.v1.TriggerScheduleRequest request,
             StreamObserver<io.fuseflow.api.v1.TriggerScheduleResponse> responseObserver) {
         try {
+            authEnforcer.requireWrite(request.getNamespace());
             Instant fireTime =
                     request.hasFireTime()
                             ? instant(request.getFireTime())
@@ -222,6 +236,7 @@ public class ScheduleGrpcService
             io.fuseflow.api.v1.BackfillScheduleRequest request,
             StreamObserver<io.fuseflow.api.v1.BackfillScheduleResponse> responseObserver) {
         try {
+            authEnforcer.requireWrite(request.getNamespace());
             ScheduleManager.BackfillResult result =
                     scheduleManager.backfill(
                             request.getNamespace(),

@@ -1,6 +1,7 @@
 package io.fuseflow.api.grpc;
 
 import com.google.protobuf.ByteString;
+import io.fuseflow.api.auth.AuthEnforcer;
 import io.fuseflow.api.service.TaskQueueService;
 import io.fuseflow.api.service.WorkerCommands;
 import io.fuseflow.api.service.WorkerService;
@@ -9,6 +10,9 @@ import io.fuseflow.api.service.WorkflowService;
 import io.fuseflow.api.support.RequestParsing;
 import io.fuseflow.contracts.error.HistoryException;
 import io.fuseflow.contracts.error.HistoryException.Code;
+import io.fuseflow.contracts.json.Json;
+import io.fuseflow.persistence.spi.MetadataStore;
+import io.fuseflow.persistence.spi.model.Namespace;
 import io.fuseflow.contracts.model.PolledActivityTask;
 import io.fuseflow.contracts.model.PolledWorkflowTask;
 import io.fuseflow.contracts.model.QueryWorkflowResult;
@@ -27,8 +31,11 @@ import io.grpc.stub.StreamObserver;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Base64;
+import java.util.UUID;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
@@ -44,17 +51,47 @@ public class WorkflowGrpcService
     private final WorkflowService workflowService;
     private final WorkerService workerService;
     private final TaskQueueService taskQueueService;
+    private final AuthEnforcer authEnforcer;
+    private final MetadataStore metadataStore;
     private final Duration pollTimeout;
 
     public WorkflowGrpcService(
             WorkflowService workflowService,
             WorkerService workerService,
             TaskQueueService taskQueueService,
+            AuthEnforcer authEnforcer,
+            MetadataStore metadataStore,
             @Value("${fuseflow.api.poll-timeout:20s}") Duration pollTimeout) {
         this.workflowService = workflowService;
         this.workerService = workerService;
         this.taskQueueService = taskQueueService;
+        this.authEnforcer = authEnforcer;
+        this.metadataStore = metadataStore;
         this.pollTimeout = pollTimeout;
+    }
+
+    private String workerNamespaceFromTaskToken(String token) {
+        if (token == null || token.isBlank()) {
+            throw new HistoryException(Code.INVALID_ARGUMENT, "Task token is required");
+        }
+        try {
+            Map<String, Object> data =
+                    Json.readMap(
+                            new String(
+                                    Base64.getUrlDecoder().decode(token),
+                                    StandardCharsets.UTF_8));
+            UUID namespaceId =
+                    UUID.fromString(Json.requiredString(data, "namespaceId"));
+            Namespace namespace = metadataStore.getNamespace(namespaceId);
+            if (namespace == null) {
+                throw new HistoryException(Code.NOT_FOUND, "Namespace not found");
+            }
+            return namespace.name();
+        } catch (HistoryException e) {
+            throw e;
+        } catch (RuntimeException e) {
+            throw new HistoryException(Code.INVALID_ARGUMENT, "Invalid task token");
+        }
     }
 
     @Override
@@ -62,6 +99,7 @@ public class WorkflowGrpcService
             io.fuseflow.api.v1.StartWorkflowExecutionRequest request,
             StreamObserver<io.fuseflow.api.v1.StartWorkflowExecutionResponse> responseObserver) {
         try {
+            authEnforcer.requireWrite(request.getNamespace());
             Map<String, Object> memo = GrpcSupport.parseJsonMap(request.getMemo());
             Map<String, Object> searchAttributes =
                     GrpcSupport.parseJsonMap(request.getSearchAttributes());
@@ -101,6 +139,7 @@ public class WorkflowGrpcService
             io.fuseflow.api.v1.DescribeWorkflowExecutionRequest request,
             StreamObserver<io.fuseflow.api.v1.DescribeWorkflowExecutionResponse> responseObserver) {
         try {
+            authEnforcer.requireRead(request.getNamespace());
             io.fuseflow.api.v1.WorkflowExecution execution = request.getExecution();
             WorkflowDescription description =
                     workflowService.describe(
@@ -202,6 +241,7 @@ public class WorkflowGrpcService
             StreamObserver<io.fuseflow.api.v1.GetWorkflowExecutionHistoryResponse>
                     responseObserver) {
         try {
+            authEnforcer.requireRead(request.getNamespace());
             if (request.getPageSize() < 0 || request.getPageSize() > 1_000) {
                 throw new HistoryException(
                         Code.INVALID_ARGUMENT, "page_size must be in range 1..1000");
@@ -246,6 +286,7 @@ public class WorkflowGrpcService
             StreamObserver<io.fuseflow.api.v1.TerminateWorkflowExecutionResponse>
                     responseObserver) {
         try {
+            authEnforcer.requireWrite(request.getNamespace());
             workflowService.terminate(
                     request.getNamespace(),
                     request.getWorkflowId(),
@@ -268,6 +309,7 @@ public class WorkflowGrpcService
             StreamObserver<io.fuseflow.api.v1.DeleteWorkflowExecutionResponse>
                     responseObserver) {
         try {
+            authEnforcer.requireWrite(request.getNamespace());
             io.fuseflow.api.v1.WorkflowExecution execution = request.getExecution();
             workflowService.delete(
                     request.getNamespace(),
@@ -286,6 +328,7 @@ public class WorkflowGrpcService
             io.fuseflow.api.v1.PollWorkflowTaskQueueRequest request,
             StreamObserver<io.fuseflow.api.v1.PollWorkflowTaskQueueResponse> responseObserver) {
         try {
+            authEnforcer.requireWorker(request.getNamespace());
             StickyAttributes sticky = null;
             if (request.hasStickyAttributes()) {
                 sticky =
@@ -369,6 +412,9 @@ public class WorkflowGrpcService
             if (task.stickyQueueName() != null) {
                 response.setStickyQueueName(task.stickyQueueName());
             }
+            if (task.buildId() != null && !task.buildId().isBlank()) {
+                response.setBuildId(task.buildId());
+            }
             if (task.nextPageToken() != null) {
                 response.setNextPageToken(task.nextPageToken());
             }
@@ -387,6 +433,7 @@ public class WorkflowGrpcService
             io.fuseflow.api.v1.GetWorkflowTaskHistoryRequest request,
             StreamObserver<io.fuseflow.api.v1.HistoryChunk> responseObserver) {
         try {
+            authEnforcer.requireWorker(workerNamespaceFromTaskToken(request.getTaskToken()));
             String pageToken = request.getNextPageToken();
             do {
                 WorkflowHistory history =
@@ -414,6 +461,7 @@ public class WorkflowGrpcService
             StreamObserver<io.fuseflow.api.v1.RespondWorkflowTaskCompletedResponse>
                     responseObserver) {
         try {
+            authEnforcer.requireWorker(workerNamespaceFromTaskToken(request.getTaskToken()));
             List<WorkflowCommand> commands = new ArrayList<>();
             for (io.fuseflow.api.v1.WorkerCommand command : request.getCommandsList()) {
                 commands.add(
@@ -449,6 +497,7 @@ public class WorkflowGrpcService
             StreamObserver<io.fuseflow.api.v1.RespondWorkflowTaskFailedResponse>
                     responseObserver) {
         try {
+            authEnforcer.requireWorker(workerNamespaceFromTaskToken(request.getTaskToken()));
             workerService.respondWorkflowTaskFailed(
                     null,
                     new WorkerCommands.FailWorkflow(
@@ -469,6 +518,7 @@ public class WorkflowGrpcService
             io.fuseflow.api.v1.PollActivityTaskQueueRequest request,
             StreamObserver<io.fuseflow.api.v1.PollActivityTaskQueueResponse> responseObserver) {
         try {
+            authEnforcer.requireWorker(request.getNamespace());
             Integer partition = request.hasPartition() ? request.getPartition() : null;
             PolledActivityTask task =
                     workerService
@@ -535,6 +585,7 @@ public class WorkflowGrpcService
             StreamObserver<io.fuseflow.api.v1.RecordActivityTaskHeartbeatResponse>
                     responseObserver) {
         try {
+            authEnforcer.requireWorker(workerNamespaceFromTaskToken(request.getTaskToken()));
             boolean cancelRequested =
                     workerService.recordActivityTaskHeartbeat(
                             null,
@@ -557,6 +608,7 @@ public class WorkflowGrpcService
             StreamObserver<io.fuseflow.api.v1.RespondActivityTaskCompletedResponse>
                     responseObserver) {
         try {
+            authEnforcer.requireWorker(workerNamespaceFromTaskToken(request.getTaskToken()));
             workerService.respondActivityTaskCompleted(
                     null,
                     new WorkerCommands.CompleteActivity(
@@ -576,6 +628,7 @@ public class WorkflowGrpcService
             StreamObserver<io.fuseflow.api.v1.RespondActivityTaskFailedResponse>
                     responseObserver) {
         try {
+            authEnforcer.requireWorker(workerNamespaceFromTaskToken(request.getTaskToken()));
             workerService.respondActivityTaskFailed(
                     null,
                     new WorkerCommands.FailActivity(
@@ -596,6 +649,7 @@ public class WorkflowGrpcService
             StreamObserver<io.fuseflow.api.v1.RespondActivityTaskCanceledResponse>
                     responseObserver) {
         try {
+            authEnforcer.requireWorker(workerNamespaceFromTaskToken(request.getTaskToken()));
             workerService.respondActivityTaskCanceled(
                     null,
                     new WorkerCommands.CancelActivity(
@@ -616,6 +670,7 @@ public class WorkflowGrpcService
             StreamObserver<io.fuseflow.api.v1.RespondActivityTaskCompletedByIdResponse>
                     responseObserver) {
         try {
+            authEnforcer.requireWorker(request.getNamespace());
             workerService.respondActivityTaskCompletedById(
                     request.getNamespace(),
                     new WorkerCommands.CompleteActivityById(
@@ -638,6 +693,7 @@ public class WorkflowGrpcService
             StreamObserver<io.fuseflow.api.v1.RespondActivityTaskFailedByIdResponse>
                     responseObserver) {
         try {
+            authEnforcer.requireWorker(request.getNamespace());
             workerService.respondActivityTaskFailedById(
                     request.getNamespace(),
                     new WorkerCommands.FailActivityById(
@@ -660,6 +716,7 @@ public class WorkflowGrpcService
             StreamObserver<io.fuseflow.api.v1.RespondActivityTaskCanceledByIdResponse>
                     responseObserver) {
         try {
+            authEnforcer.requireWorker(request.getNamespace());
             workerService.respondActivityTaskCanceledById(
                     request.getNamespace(),
                     new WorkerCommands.CancelActivityById(
@@ -682,6 +739,7 @@ public class WorkflowGrpcService
             io.fuseflow.api.v1.DescribeTaskQueueRequest request,
             StreamObserver<io.fuseflow.api.v1.DescribeTaskQueueResponse> responseObserver) {
         try {
+            authEnforcer.requireQueueRead(request.getNamespace());
             TaskQueueDescription description =
                     taskQueueService.describe(request.getNamespace(), request.getTaskQueue());
             io.fuseflow.api.v1.DescribeTaskQueueResponse.Builder response =
@@ -725,6 +783,7 @@ public class WorkflowGrpcService
             io.fuseflow.api.v1.SignalWorkflowExecutionRequest request,
             StreamObserver<io.fuseflow.api.v1.SignalWorkflowExecutionResponse> responseObserver) {
         try {
+            authEnforcer.requireWrite(request.getNamespace());
             workflowService.signal(
                     request.getNamespace(),
                     request.getWorkflowId(),
@@ -748,6 +807,7 @@ public class WorkflowGrpcService
             StreamObserver<io.fuseflow.api.v1.SignalWithStartWorkflowExecutionResponse>
                     responseObserver) {
         try {
+            authEnforcer.requireWrite(request.getNamespace());
             StartWorkflowResult result =
                     workflowService.signalWithStart(
                             request.getNamespace(),
@@ -787,6 +847,7 @@ public class WorkflowGrpcService
             StreamObserver<io.fuseflow.api.v1.RequestCancelWorkflowExecutionResponse>
                     responseObserver) {
         try {
+            authEnforcer.requireWrite(request.getNamespace());
             workflowService.cancel(
                     request.getNamespace(),
                     request.getWorkflowId(),
@@ -809,6 +870,7 @@ public class WorkflowGrpcService
             io.fuseflow.api.v1.QueryWorkflowRequest request,
             StreamObserver<io.fuseflow.api.v1.QueryWorkflowResponse> responseObserver) {
         try {
+            authEnforcer.requireRead(request.getNamespace());
             io.fuseflow.api.v1.WorkflowExecution execution = request.getExecution();
             QueryWorkflowResult result =
                     workflowService.query(
@@ -841,6 +903,7 @@ public class WorkflowGrpcService
             io.fuseflow.api.v1.UpdateWorkflowExecutionRequest request,
             StreamObserver<io.fuseflow.api.v1.UpdateWorkflowExecutionResponse> responseObserver) {
         try {
+            authEnforcer.requireWrite(request.getNamespace());
             io.fuseflow.api.v1.WorkflowExecution execution = request.getExecution();
             UpdateWorkflowResult result =
                     workflowService.update(
@@ -877,6 +940,7 @@ public class WorkflowGrpcService
             StreamObserver<io.fuseflow.api.v1.RespondQueryTaskCompletedResponse>
                     responseObserver) {
         try {
+            authEnforcer.requireAuthenticated();
             workerService.respondQueryTaskCompleted(
                     null,
                     new WorkerCommands.RespondQuery(

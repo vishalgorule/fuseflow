@@ -1,8 +1,8 @@
 package io.fuseflow.api.controller;
 
 import io.fuseflow.api.service.TaskQueueService;
-import io.fuseflow.contracts.json.Json;
 import io.fuseflow.contracts.model.TaskQueueDescription;
+import io.fuseflow.contracts.model.WorkerVersioningRules;
 import io.fuseflow.persistence.spi.model.TaskQueueMetadata;
 
 import org.springframework.web.bind.annotation.GetMapping;
@@ -52,15 +52,25 @@ public class TaskQueueController {
             @PathVariable String ns, @PathVariable String queue) {
         TaskQueueMetadata metadata = taskQueueService.getVersioningRules(ns, queue);
         Map<String, Object> response = new LinkedHashMap<>();
-        response.put("versioning", Json.readValue(metadata.versioningJson()));
+        response.put("versioning", rulesMap(metadata.versioningJson()));
         return response;
     }
 
     @PutMapping("/{queue}/versioning-rules")
-    public TaskQueueMetadata updateVersioningRules(
+    public Map<String, Object> updateVersioningRules(
             @PathVariable String ns,
             @PathVariable String queue,
             @RequestBody Map<String, Object> body) {
-        return taskQueueService.updateVersioningRules(ns, queue, body);
+        TaskQueueMetadata metadata = taskQueueService.updateVersioningRules(ns, queue, body);
+        Map<String, Object> response = new LinkedHashMap<>();
+        response.put("versioning", rulesMap(metadata.versioningJson()));
+        return response;
+    }
+
+    private static Map<String, Object> rulesMap(String json) {
+        if (json == null || json.isBlank()) {
+            return WorkerVersioningRules.none().toMap();
+        }
+        return WorkerVersioningRules.parse(json).toMap();
     }
 }

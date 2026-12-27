@@ -2,6 +2,7 @@ package io.fuseflow.api.service;
 
 import io.fuseflow.api.client.HistoryClient;
 import io.fuseflow.api.support.NamespaceLookup;
+import io.fuseflow.api.support.PayloadLimits;
 import io.fuseflow.api.support.RequestParsing;
 import io.fuseflow.api.support.SystemNamespaces;
 import io.fuseflow.contracts.error.HistoryException;
@@ -43,6 +44,7 @@ public class WorkflowService {
         if (command == null) {
             throw new HistoryException(Code.INVALID_ARGUMENT, "Start request body is required");
         }
+        PayloadLimits.check(command.input(), "input");
         SystemNamespaces.requireStartAllowed(namespace, command.identity());
         return historyClient.startWorkflow(startRequest(namespace, command));
     }
@@ -54,6 +56,8 @@ public class WorkflowService {
             throw new HistoryException(
                     Code.INVALID_ARGUMENT, "Signal-with-start request body is required");
         }
+        PayloadLimits.check(command.input(), "input");
+        PayloadLimits.check(command.signalInput(), "signalInput");
         SystemNamespaces.requireStartAllowed(namespace, command.identity());
         StartWorkflowRequest start =
                 StartWorkflowRequest.builder()
@@ -141,6 +145,9 @@ public class WorkflowService {
     public void terminate(
             String namespaceName, String workflowId, WorkflowCommands.Terminate command) {
         Namespace namespace = namespaceLookup.require(namespaceName);
+        if (command != null) {
+            PayloadLimits.check(command.details(), "details");
+        }
         historyClient.terminateWorkflow(
                 namespace.namespaceId(),
                 workflowId,
@@ -156,6 +163,7 @@ public class WorkflowService {
         if (command == null) {
             throw new HistoryException(Code.INVALID_ARGUMENT, "Signal request body is required");
         }
+        PayloadLimits.check(command.input(), "input");
         historyClient.signalWorkflow(
                 new SignalWorkflowRequest(
                         namespace.namespaceId(),
@@ -188,6 +196,7 @@ public class WorkflowService {
         if (command == null) {
             throw new HistoryException(Code.INVALID_ARGUMENT, "Query request body is required");
         }
+        PayloadLimits.check(command.args(), "args");
         return historyClient.queryWorkflow(
                 namespace.namespaceId(),
                 workflowId,
@@ -207,6 +216,7 @@ public class WorkflowService {
         }
         String updateName =
                 command.updateName() != null ? command.updateName() : command.updateType();
+        PayloadLimits.check(command.input(), "input");
         return historyClient.updateWorkflow(
                 new UpdateWorkflowRequest(
                         namespace.namespaceId(),

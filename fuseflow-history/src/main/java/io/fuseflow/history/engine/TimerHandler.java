@@ -56,7 +56,7 @@ final class TimerHandler {
         List<ShardTask> tasks =
                 new ArrayList<>(
                         WorkflowTaskScheduler.scheduleIfAbsent(
-                                shardId, execution, state, events, now));
+                                support, execution, state, events, now));
         tasks.add(HistorySupport.replicationTask(execution, events, now));
         long lastEventId = HistorySupport.lastEventId(events);
         ExecutionUpdateRequest update =

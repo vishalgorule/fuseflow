@@ -1,4 +1,6 @@
 spring:
+  lifecycle:
+    timeout-per-shutdown-phase: 30s
   application:
     name: fuseflow-matching
   grpc:
@@ -24,6 +26,7 @@ fuseflow:
     max-ready-backlog-per-partition: ${FUSEFLOW_MATCHING_MAX_READY_BACKLOG_PER_PARTITION:100000}
 
 server:
+  shutdown: graceful
   port: ${FUSEFLOW_MANAGEMENT_PORT:8081}
 
 management:
@@ -31,7 +34,7 @@ management:
     web:
       base-path: /
       exposure:
-        include: health
+        include: health,info,metrics,prometheus
   endpoint:
     health:
       probes:

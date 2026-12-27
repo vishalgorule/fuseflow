@@ -1,10 +1,14 @@
 package io.fuseflow.persistence.postgres;
 
+import io.fuseflow.contracts.json.Json;
 import io.fuseflow.persistence.spi.MetadataStore;
 import io.fuseflow.persistence.spi.StoreException;
+import io.fuseflow.persistence.spi.model.ApiKeyRecord;
 import io.fuseflow.persistence.spi.model.ArchiveIndexRecord;
+import io.fuseflow.persistence.spi.model.DashboardUser;
 import io.fuseflow.persistence.spi.model.ClusterMetadata;
 import io.fuseflow.persistence.spi.model.Namespace;
+import io.fuseflow.persistence.spi.model.RefreshTokenRecord;
 import io.fuseflow.persistence.spi.model.RequestIdRecord;
 import io.fuseflow.persistence.spi.model.Schedule;
 import io.fuseflow.persistence.spi.model.ScheduleRun;
@@ -24,6 +28,7 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Types;
 import java.time.Instant;
+import java.util.Arrays;
 import java.util.List;
 import java.util.UUID;
 
@@ -878,6 +883,267 @@ public final class PostgresMetadataStore implements MetadataStore {
                                 .query((rs, rowNum) -> mapArchiveIndex(rs))
                                 .optional()
                                 .orElse(null));
+    }
+
+    @Override
+    public DashboardUser createUser(DashboardUser user) {
+        return tx.execute(
+                status -> {
+                    try {
+                        jdbc.sql(
+                                        "INSERT INTO "
+                                                + schema
+                                                + ".users (user_id, username, password_hash, role,"
+                                                + " namespace_bindings, disabled, created_at, updated_at)"
+                                                + " VALUES (:userId, :username, :passwordHash, :role, "
+                                                + " CAST(:namespaces AS jsonb), :disabled, :createdAt, :updatedAt)")
+                                .param("userId", user.userId())
+                                .param("username", user.username())
+                                .param("passwordHash", user.passwordHash())
+                                .param("role", user.role())
+                                .param("namespaces", Json.write(user.namespaces()), Types.VARCHAR)
+                                .param("disabled", user.disabled())
+                                .param("createdAt", ts(user.createdAt()))
+                                .param("updatedAt", ts(user.updatedAt()))
+                                .update();
+                    } catch (DataAccessException e) {
+                        if (PostgresSupport.isUniqueViolation(e)) {
+                            throw new StoreException.AlreadyExists(
+                                    "User already exists: " + user.username());
+                        }
+                        throw e;
+                    }
+                    return user;
+                });
+    }
+
+    @Override
+    public DashboardUser getUserByUsername(String username) {
+        return tx.execute(
+                status ->
+                        jdbc.sql(
+                                        "SELECT * FROM "
+                                                + schema
+                                                + ".users WHERE username = :username")
+                                .param("username", username)
+                                .query((rs, rowNum) -> mapUser(rs))
+                                .optional()
+                                .orElse(null));
+    }
+
+    @Override
+    public DashboardUser getUserById(UUID userId) {
+        return tx.execute(
+                status ->
+                        jdbc.sql(
+                                        "SELECT * FROM "
+                                                + schema
+                                                + ".users WHERE user_id = :userId")
+                                .param("userId", userId)
+                                .query((rs, rowNum) -> mapUser(rs))
+                                .optional()
+                                .orElse(null));
+    }
+
+    @Override
+    public List<DashboardUser> listUsers() {
+        return tx.execute(
+                status ->
+                        jdbc.sql("SELECT * FROM " + schema + ".users ORDER BY username")
+                                .query((rs, rowNum) -> mapUser(rs))
+                                .list());
+    }
+
+    @Override
+    public DashboardUser updateUser(DashboardUser user) {
+        return tx.execute(
+                status -> {
+                    int updated =
+                            jdbc.sql(
+                                            "UPDATE "
+                                                    + schema
+                                                    + ".users SET password_hash = :passwordHash, role = :role,"
+                                                    + " namespace_bindings = CAST(:namespaces AS jsonb),"
+                                                    + " disabled = :disabled, updated_at = :updatedAt"
+                                                    + " WHERE user_id = :userId")
+                                    .param("passwordHash", user.passwordHash())
+                                    .param("role", user.role())
+                                    .param(
+                                            "namespaces",
+                                            Json.write(user.namespaces()),
+                                            Types.VARCHAR)
+                                    .param("disabled", user.disabled())
+                                    .param("updatedAt", ts(user.updatedAt()))
+                                    .param("userId", user.userId())
+                                    .update();
+                    if (updated == 0) {
+                        throw new StoreException.NotFound(
+                                "User not found: " + user.username());
+                    }
+                    return user;
+                });
+    }
+
+    @Override
+    public void createRefreshToken(RefreshTokenRecord token) {
+        tx.execute(
+                status ->
+                        jdbc.sql(
+                                        "INSERT INTO "
+                                                + schema
+                                                + ".refresh_tokens (token_hash, user_id, issued_at,"
+                                                + " expires_at, revoked_at)"
+                                                + " VALUES (:tokenHash, :userId, :issuedAt, :expiresAt, :revokedAt)")
+                                .param("tokenHash", token.tokenHash())
+                                .param("userId", token.userId())
+                                .param("issuedAt", ts(token.issuedAt()))
+                                .param("expiresAt", ts(token.expiresAt()))
+                                .param("revokedAt", ts(token.revokedAt()))
+                                .update());
+    }
+
+    @Override
+    public RefreshTokenRecord getRefreshToken(String tokenHash) {
+        return tx.execute(
+                status ->
+                        jdbc.sql(
+                                        "SELECT * FROM "
+                                                + schema
+                                                + ".refresh_tokens WHERE token_hash = :tokenHash")
+                                .param("tokenHash", tokenHash)
+                                .query(
+                                        (rs, rowNum) ->
+                                                new RefreshTokenRecord(
+                                                        rs.getString("token_hash"),
+                                                        uuid(rs, "user_id"),
+                                                        instant(rs, "issued_at"),
+                                                        instant(rs, "expires_at"),
+                                                        instant(rs, "revoked_at")))
+                                .optional()
+                                .orElse(null));
+    }
+
+    @Override
+    public void revokeRefreshToken(String tokenHash, Instant revokedAt) {
+        tx.execute(
+                status ->
+                        jdbc.sql(
+                                        "UPDATE "
+                                                + schema
+                                                + ".refresh_tokens SET revoked_at = :revokedAt"
+                                                + " WHERE token_hash = :tokenHash AND revoked_at IS NULL")
+                                .param("revokedAt", ts(revokedAt))
+                                .param("tokenHash", tokenHash)
+                                .update());
+    }
+
+    @Override
+    public ApiKeyRecord createApiKey(ApiKeyRecord apiKey) {
+        return tx.execute(
+                status -> {
+                    try {
+                        jdbc.sql(
+                                        "INSERT INTO "
+                                                + schema
+                                                + ".api_keys (key_id, key_hash, namespace_id, scope,"
+                                                + " created_at, revoked_at, last_used_at)"
+                                                + " VALUES (:keyId, :keyHash, :namespaceId, :scope,"
+                                                + " :createdAt, :revokedAt, :lastUsedAt)")
+                                .param("keyId", apiKey.keyId())
+                                .param("keyHash", apiKey.keyHash())
+                                .param("namespaceId", apiKey.namespaceId(), Types.OTHER)
+                                .param("scope", apiKey.scope())
+                                .param("createdAt", ts(apiKey.createdAt()))
+                                .param("revokedAt", ts(apiKey.revokedAt()))
+                                .param("lastUsedAt", ts(apiKey.lastUsedAt()))
+                                .update();
+                    } catch (DataAccessException e) {
+                        if (PostgresSupport.isUniqueViolation(e)) {
+                            throw new StoreException.AlreadyExists("API key already exists");
+                        }
+                        throw e;
+                    }
+                    return apiKey;
+                });
+    }
+
+    @Override
+    public ApiKeyRecord getApiKeyByHash(String keyHash) {
+        return tx.execute(
+                status ->
+                        jdbc.sql(
+                                        "SELECT * FROM "
+                                                + schema
+                                                + ".api_keys WHERE key_hash = :keyHash")
+                                .param("keyHash", keyHash)
+                                .query((rs, rowNum) -> mapApiKey(rs))
+                                .optional()
+                                .orElse(null));
+    }
+
+    @Override
+    public List<ApiKeyRecord> listApiKeys() {
+        return tx.execute(
+                status ->
+                        jdbc.sql("SELECT * FROM " + schema + ".api_keys ORDER BY created_at, key_id")
+                                .query((rs, rowNum) -> mapApiKey(rs))
+                                .list());
+    }
+
+    @Override
+    public void revokeApiKey(UUID keyId, Instant revokedAt) {
+        tx.execute(
+                status -> {
+                    int updated =
+                            jdbc.sql(
+                                            "UPDATE "
+                                                    + schema
+                                                    + ".api_keys SET revoked_at = :revokedAt"
+                                                    + " WHERE key_id = :keyId AND revoked_at IS NULL")
+                                    .param("revokedAt", ts(revokedAt))
+                                    .param("keyId", keyId)
+                                    .update();
+                    if (updated == 0) {
+                        ApiKeyRecord existing =
+                                jdbc.sql(
+                                                "SELECT * FROM "
+                                                        + schema
+                                                        + ".api_keys WHERE key_id = :keyId")
+                                        .param("keyId", keyId)
+                                        .query((rs, rowNum) -> mapApiKey(rs))
+                                        .optional()
+                                        .orElse(null);
+                        if (existing == null) {
+                            throw new StoreException.NotFound("API key not found: " + keyId);
+                        }
+                    }
+                    return null;
+                });
+    }
+
+    private static DashboardUser mapUser(ResultSet rs) throws SQLException {
+        String bindings = rs.getString("namespace_bindings");
+        String[] values = bindings == null ? new String[0] : Json.read(bindings, String[].class);
+        return new DashboardUser(
+                uuid(rs, "user_id"),
+                rs.getString("username"),
+                rs.getString("password_hash"),
+                rs.getString("role"),
+                Arrays.asList(values),
+                rs.getBoolean("disabled"),
+                instant(rs, "created_at"),
+                instant(rs, "updated_at"));
+    }
+
+    private static ApiKeyRecord mapApiKey(ResultSet rs) throws SQLException {
+        return new ApiKeyRecord(
+                uuid(rs, "key_id"),
+                rs.getString("key_hash"),
+                uuid(rs, "namespace_id"),
+                rs.getString("scope"),
+                instant(rs, "created_at"),
+                instant(rs, "revoked_at"),
+                instant(rs, "last_used_at"));
     }
 
     @Override

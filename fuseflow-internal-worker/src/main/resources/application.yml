@@ -1,4 +1,6 @@
 spring:
+  lifecycle:
+    timeout-per-shutdown-phase: 30s
   application:
     name: fuseflow-internal-worker
 
@@ -19,6 +21,7 @@ fuseflow:
     endpoint: ${FUSEFLOW_MATCHING_ENDPOINT:localhost:9092}
 
 server:
+  shutdown: graceful
   port: ${FUSEFLOW_INTERNAL_WORKER_PORT:8082}
 
 management:
@@ -26,7 +29,7 @@ management:
     web:
       base-path: /
       exposure:
-        include: health
+        include: health,info,metrics,prometheus
   endpoint:
     health:
       probes:

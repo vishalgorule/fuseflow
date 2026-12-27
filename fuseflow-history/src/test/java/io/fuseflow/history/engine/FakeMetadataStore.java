@@ -322,4 +322,67 @@ final class FakeMetadataStore implements MetadataStore {
     @Override
     public void deleteTaskQueues(UUID namespaceId) {
     }
+
+    @Override
+    public io.fuseflow.persistence.spi.model.DashboardUser createUser(
+            io.fuseflow.persistence.spi.model.DashboardUser user) {
+        throw new UnsupportedOperationException();
+    }
+
+    @Override
+    public io.fuseflow.persistence.spi.model.DashboardUser getUserByUsername(String username) {
+        throw new UnsupportedOperationException();
+    }
+
+    @Override
+    public io.fuseflow.persistence.spi.model.DashboardUser getUserById(UUID userId) {
+        throw new UnsupportedOperationException();
+    }
+
+    @Override
+    public List<io.fuseflow.persistence.spi.model.DashboardUser> listUsers() {
+        throw new UnsupportedOperationException();
+    }
+
+    @Override
+    public io.fuseflow.persistence.spi.model.DashboardUser updateUser(
+            io.fuseflow.persistence.spi.model.DashboardUser user) {
+        throw new UnsupportedOperationException();
+    }
+
+    @Override
+    public void createRefreshToken(io.fuseflow.persistence.spi.model.RefreshTokenRecord token) {
+        throw new UnsupportedOperationException();
+    }
+
+    @Override
+    public io.fuseflow.persistence.spi.model.RefreshTokenRecord getRefreshToken(String tokenHash) {
+        throw new UnsupportedOperationException();
+    }
+
+    @Override
+    public void revokeRefreshToken(String tokenHash, Instant revokedAt) {
+        throw new UnsupportedOperationException();
+    }
+
+    @Override
+    public io.fuseflow.persistence.spi.model.ApiKeyRecord createApiKey(
+            io.fuseflow.persistence.spi.model.ApiKeyRecord apiKey) {
+        throw new UnsupportedOperationException();
+    }
+
+    @Override
+    public io.fuseflow.persistence.spi.model.ApiKeyRecord getApiKeyByHash(String keyHash) {
+        throw new UnsupportedOperationException();
+    }
+
+    @Override
+    public List<io.fuseflow.persistence.spi.model.ApiKeyRecord> listApiKeys() {
+        throw new UnsupportedOperationException();
+    }
+
+    @Override
+    public void revokeApiKey(UUID keyId, Instant revokedAt) {
+        throw new UnsupportedOperationException();
+    }
 }

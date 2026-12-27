@@ -1,4 +1,6 @@
 spring:
+  lifecycle:
+    timeout-per-shutdown-phase: 30s
   application:
     name: fuseflow-history
   grpc:
@@ -36,6 +38,7 @@ fuseflow:
     path-style: ${FUSEFLOW_ARCHIVAL_PATH_STYLE:true}
 
 server:
+  shutdown: graceful
   port: ${FUSEFLOW_MANAGEMENT_PORT:8081}
 
 management:
@@ -43,7 +46,7 @@ management:
     web:
       base-path: /
       exposure:
-        include: health
+        include: health,info,metrics,prometheus
   endpoint:
     health:
       probes:

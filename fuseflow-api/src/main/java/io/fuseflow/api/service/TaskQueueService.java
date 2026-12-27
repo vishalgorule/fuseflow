@@ -43,11 +43,19 @@ public class TaskQueueService {
             String namespaceName, String queueName, Map<String, Object> body) {
         Namespace namespace = namespaceLookup.require(namespaceName);
         Integer rateLimit = null;
-        if (body != null && body.get("rateLimitOpsPerSec") != null) {
-            rateLimit = Json.intValue(body, "rateLimitOpsPerSec", 0);
-            if (rateLimit < 0) {
-                throw new HistoryException(
-                        Code.INVALID_ARGUMENT, "rateLimitOpsPerSec must not be negative");
+        if (body != null) {
+            String key =
+                    body.containsKey("rateLimitOpsPerSec")
+                            ? "rateLimitOpsPerSec"
+                            : body.containsKey("rate_limit_ops_per_sec")
+                                    ? "rate_limit_ops_per_sec"
+                                    : null;
+            if (key != null && body.get(key) != null) {
+                rateLimit = Json.intValue(body, key, 0);
+                if (rateLimit < 0) {
+                    throw new HistoryException(
+                            Code.INVALID_ARGUMENT, "rateLimitOpsPerSec must not be negative");
+                }
             }
         }
         return matchingClient.updateRateLimit(namespace.namespaceId(), queueName, rateLimit);
@@ -61,6 +69,13 @@ public class TaskQueueService {
     public TaskQueueMetadata updateVersioningRules(
             String namespaceName, String queueName, Map<String, Object> body) {
         Namespace namespace = namespaceLookup.require(namespaceName);
+        try {
+            if (body != null) {
+                io.fuseflow.contracts.model.WorkerVersioningRules.fromMap(body);
+            }
+        } catch (IllegalArgumentException e) {
+            throw new HistoryException(Code.INVALID_ARGUMENT, e.getMessage());
+        }
         return matchingClient.updateVersioningRules(namespace.namespaceId(), queueName, body);
     }
 

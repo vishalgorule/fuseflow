@@ -22,7 +22,9 @@ import io.fuseflow.contracts.model.HistoryEvent;
 import io.fuseflow.persistence.spi.model.Namespace;
 import io.fuseflow.persistence.spi.model.ShardTask;
 import io.fuseflow.persistence.spi.model.ShardTask.ShardTaskKind;
+import io.fuseflow.contracts.model.WorkerVersioningRules;
 import io.fuseflow.contracts.model.WorkflowStatus;
+import io.fuseflow.persistence.spi.model.TaskQueueMetadata;
 
 import java.time.Instant;
 import java.util.ArrayList;
@@ -56,12 +58,27 @@ final class WorkflowStarter {
         String requestId = HistorySupport.blankToNull(request.requestId());
         long rangeId = support.ensureOwned(shardId);
         UUID runId = UUID.randomUUID();
+        TaskQueueMetadata queue = metadataStore.getTaskQueue(namespace.namespaceId(), request.taskQueue());
+        WorkerVersioningRules versioning =
+                queue == null || queue.versioningJson() == null
+                        ? WorkerVersioningRules.none()
+                        : parseRules(queue.versioningJson());
+        String routingBuildId =
+                versioning.enabled()
+                        ? versioning.resolveBuildId(request.workflowId(), request.buildId())
+                        : null;
+        String executionBuildId =
+                versioning.enabled()
+                        ? HistorySupport.blankToNull(routingBuildId)
+                        : HistorySupport.blankToNull(request.buildId());
 
         for (int attempt = 0; attempt < MAX_CONFLICT_ATTEMPTS; attempt++) {
             Instant now = support.now();
             ExistingRunTermination termination = prepareTerminateExisting(request, shardId, now);
-            List<HistoryEvent> events = startEvents(request, runId, now, null);
-            List<ShardTask> tasks = startTasks(request, runId, shardId, now, events);
+            List<HistoryEvent> events =
+                    startEvents(request, runId, now, null, routingBuildId);
+            List<ShardTask> tasks =
+                    startTasks(request, runId, shardId, now, events, routingBuildId);
             CreateExecutionRequest createRequest =
                     createRequest(
                             namespace,
@@ -73,7 +90,8 @@ final class WorkflowStarter {
                             now,
                             termination,
                             events,
-                            tasks);
+                            tasks,
+                            executionBuildId);
             try {
                 CreateExecutionResult result =
                         support.executionStore().createExecution(createRequest);
@@ -100,6 +118,14 @@ final class WorkflowStarter {
         }
         throw new HistoryException(
                 Code.UNAVAILABLE, "Could not start workflow: " + request.workflowId());
+    }
+
+    private static WorkerVersioningRules parseRules(String json) {
+        try {
+            return WorkerVersioningRules.parse(json);
+        } catch (RuntimeException e) {
+            return WorkerVersioningRules.none();
+        }
     }
 
     private static void validate(StartWorkflowRequest request) {
@@ -181,6 +207,16 @@ final class WorkflowStarter {
 
     static List<HistoryEvent> startEvents(
             StartWorkflowRequest request, UUID runId, Instant now, String continuedFromRunId) {
+        return startEvents(
+                request, runId, now, continuedFromRunId, HistorySupport.blankToNull(request.buildId()));
+    }
+
+    static List<HistoryEvent> startEvents(
+            StartWorkflowRequest request,
+            UUID runId,
+            Instant now,
+            String continuedFromRunId,
+            String assignedBuildId) {
         Map<String, Object> startData = new LinkedHashMap<>();
         startData.put(HistoryFields.WORKFLOW_ID, request.workflowId());
         startData.put(HistoryFields.RUN_ID, runId.toString());
@@ -217,6 +253,9 @@ final class WorkflowStarter {
         scheduledData.put(HistoryFields.TASK_QUEUE, request.taskQueue());
         scheduledData.put(HistoryFields.ATTEMPT, 1);
         scheduledData.put(HistoryFields.SCHEDULED_TIME, now.toString());
+        if (HistorySupport.blankToNull(assignedBuildId) != null) {
+            scheduledData.put(HistoryFields.BUILD_ID, assignedBuildId);
+        }
 
         List<HistoryEvent> events = new ArrayList<>();
         events.add(
@@ -233,6 +272,17 @@ final class WorkflowStarter {
             int shardId,
             Instant now,
             List<HistoryEvent> events) {
+        return startTasks(
+                request, runId, shardId, now, events, HistorySupport.blankToNull(request.buildId()));
+    }
+
+    static List<ShardTask> startTasks(
+            StartWorkflowRequest request,
+            UUID runId,
+            int shardId,
+            Instant now,
+            List<HistoryEvent> events,
+            String assignedBuildId) {
         Map<String, Object> transferPayload = new LinkedHashMap<>();
         transferPayload.put(HistoryFields.NAMESPACE_ID, request.namespaceId().toString());
         transferPayload.put(HistoryFields.WORKFLOW_ID, request.workflowId());
@@ -240,6 +290,9 @@ final class WorkflowStarter {
         transferPayload.put(HistoryFields.TASK_QUEUE, request.taskQueue());
         transferPayload.put(HistoryFields.SCHEDULED_EVENT_ID, 2L);
         transferPayload.put(HistoryFields.ATTEMPT, 1);
+        if (HistorySupport.blankToNull(assignedBuildId) != null) {
+            transferPayload.put(HistoryFields.BUILD_ID, assignedBuildId);
+        }
 
         List<ShardTask> tasks = new ArrayList<>();
         tasks.add(
@@ -310,7 +363,8 @@ final class WorkflowStarter {
             Instant now,
             ExistingRunTermination terminateExisting,
             List<HistoryEvent> events,
-            List<ShardTask> tasks) {
+            List<ShardTask> tasks,
+            String executionBuildId) {
         String memoJson =
                 request.memo() == null || request.memo().isEmpty() ? null : Json.write(request.memo());
         String searchAttributesJson =
@@ -330,7 +384,7 @@ final class WorkflowStarter {
                 .retentionDays(namespace.retentionDays())
                 .memoJson(memoJson)
                 .searchAttributesJson(searchAttributesJson)
-                .buildId(HistorySupport.blankToNull(request.buildId()))
+                .buildId(executionBuildId)
                 .parentWorkflowId(HistorySupport.blankToNull(request.parentWorkflowId()))
                 .rootWorkflowId(HistorySupport.blankToNull(request.rootWorkflowId()))
                 .conflictPolicy(request.conflictPolicy())

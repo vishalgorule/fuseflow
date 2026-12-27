@@ -10,6 +10,7 @@ public final class MatchingFields {
     public static final String RUN_ID = "runId";
     public static final String WORKFLOW_TYPE = "workflowType";
     public static final String TASK_QUEUE = "taskQueue";
+    public static final String BUILD_ID = "buildId";
     public static final String ACTIVITY_ID = "activityId";
     public static final String ACTIVITY_TYPE = "activityType";
     public static final String INPUT = "input";

@@ -12,6 +12,7 @@ import io.fuseflow.contracts.model.PollActivityTaskRequest;
 import io.fuseflow.contracts.model.PollWorkflowTaskRequest;
 import io.fuseflow.contracts.model.StickyAttributes;
 import io.fuseflow.contracts.model.TaskQueueDescription;
+import io.fuseflow.contracts.model.WorkerVersioningRules;
 import io.fuseflow.persistence.spi.MetadataStore;
 import io.fuseflow.persistence.spi.StoreException;
 import io.fuseflow.persistence.spi.TaskStore;
@@ -295,12 +296,14 @@ public final class MatchingEngine implements MatchingStub {
         monitor.track(request.namespaceId(), request.queueName());
         checkRateLimit(request.namespaceId(), request.queueName(), metadata);
         boolean sticky = request.stickyQueueName() != null && !request.stickyQueueName().isBlank();
+        int partitionIndex = partitionIndex(request.workflowId(), metadata.partitionCount());
+        boolean versioned = delegateVersioning(metadata, request.buildId());
         String partitionKey =
                 sticky
                         ? stickyPartitionKey(request.stickyQueueName())
-                        : normalPartitionKey(
-                                partitionIndex(
-                                        request.workflowId(), metadata.partitionCount()));
+                        : versioned
+                                ? versionPartitionKey(request.buildId(), partitionIndex)
+                                : normalPartitionKey(partitionIndex);
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put(MatchingFields.NAMESPACE_ID, request.namespaceId().toString());
         payload.put(MatchingFields.WORKFLOW_ID, request.workflowId());
@@ -314,6 +317,9 @@ public final class MatchingEngine implements MatchingStub {
                 request.stickyScheduleToStartTimeoutMs());
         payload.put(MatchingFields.PREVIOUS_STARTED_EVENT_ID, request.previousStartedEventId());
         payload.put(MatchingFields.WORKFLOW_TASK_TIMEOUT_MS, request.workflowTaskTimeoutMs());
+        if (request.buildId() != null && !request.buildId().isBlank()) {
+            payload.put(MatchingFields.BUILD_ID, request.buildId());
+        }
         payload.put(
                 MatchingFields.DELIVERY_LEASE_MS,
                 deliveryLeaseMs(request.workflowTaskTimeoutMs(), workflowDeliveryLease));
@@ -389,9 +395,11 @@ public final class MatchingEngine implements MatchingStub {
         TaskQueueMetadata metadata =
                 getOrCreateQueue(request.namespaceId(), request.queueName());
         monitor.track(request.namespaceId(), request.queueName());
+        int partitionIndex = partitionIndex(request.workflowId(), metadata.partitionCount());
         String partitionKey =
-                normalPartitionKey(
-                        partitionIndex(request.workflowId(), metadata.partitionCount()));
+                delegateVersioning(metadata, request.buildId())
+                        ? versionPartitionKey(request.buildId(), partitionIndex)
+                        : normalPartitionKey(partitionIndex);
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put(MatchingFields.NAMESPACE_ID, request.namespaceId().toString());
         payload.put(MatchingFields.WORKFLOW_ID, request.workflowId());
@@ -401,6 +409,9 @@ public final class MatchingEngine implements MatchingStub {
         payload.put(MatchingFields.QUERY_TYPE, request.queryType());
         payload.put(MatchingFields.QUERY_ARGS, request.queryArgs());
         payload.put(MatchingFields.STRONG, request.strong());
+        if (request.buildId() != null && !request.buildId().isBlank()) {
+            payload.put(MatchingFields.BUILD_ID, request.buildId());
+        }
         MatchingTask task =
                 MatchingTask.builder()
                         .namespaceId(request.namespaceId())
@@ -468,10 +479,11 @@ public final class MatchingEngine implements MatchingStub {
         List<String> partitions =
                 sticky
                         ? List.of(stickyPartitionKey(stickyAttributes.taskQueue()))
-                        : candidatePartitions(
+                        : pollWorkflowPartitions(
                                 request.partition(),
                                 request.identity(),
-                                metadata.partitionCount());
+                                request.buildId(),
+                                metadata);
         Set<MatchingTaskKind> kinds;
         if (sticky) {
             kinds = Set.of(MatchingTaskKind.WORKFLOW);
@@ -713,6 +725,41 @@ public final class MatchingEngine implements MatchingStub {
         return Math.floorMod(routingKey == null ? 0 : routingKey.hashCode(), partitionCount);
     }
 
+    private List<String> pollWorkflowPartitions(
+            Integer requestedPartition, String identity, String buildId, TaskQueueMetadata metadata) {
+        List<String> normal =
+                candidatePartitions(requestedPartition, identity, metadata.partitionCount());
+        if (!delegateVersioning(metadata, buildId)) {
+            return normal;
+        }
+        List<String> combined = new ArrayList<>(normal.size() * 2);
+        for (String partition : normal) {
+            combined.add(partition);
+            String index = partition.substring(NORMAL_PREFIX.length());
+            combined.add(versionPartitionKey(buildId, Integer.parseInt(index)));
+        }
+        return combined;
+    }
+
+    private static boolean delegateVersioning(TaskQueueMetadata metadata, String buildId) {
+        if (buildId == null || buildId.isBlank()) {
+            return false;
+        }
+        WorkerVersioningRules rules = parseVersioning(metadata);
+        return rules.enabled();
+    }
+
+    private static WorkerVersioningRules parseVersioning(TaskQueueMetadata metadata) {
+        if (metadata == null || metadata.versioningJson() == null) {
+            return WorkerVersioningRules.none();
+        }
+        try {
+            return WorkerVersioningRules.parse(metadata.versioningJson());
+        } catch (RuntimeException e) {
+            return WorkerVersioningRules.none();
+        }
+    }
+
     private List<String> candidatePartitions(
             Integer requestedPartition, String identity, int partitionCount) {
         if (requestedPartition != null) {
@@ -835,7 +882,10 @@ public final class MatchingEngine implements MatchingStub {
             UUID namespaceId, String queueName, Map<String, Object> body) {
         Instant now = clock.instant();
         TaskQueueMetadata existing = getOrCreateQueue(namespaceId, queueName);
-        String versioningJson = body == null ? existing.versioningJson() : Json.write(body);
+        String versioningJson =
+                body == null
+                        ? existing.versioningJson()
+                        : WorkerVersioningRules.fromMap(body).toJson();
         return metadataStore.upsertTaskQueue(
                 copyQueue(existing, now, existing.rateLimitOpsPerSec(), versioningJson));
     }

@@ -80,6 +80,7 @@ public final class InternalRpc {
             case DEADLINE_EXCEEDED -> Status.DEADLINE_EXCEEDED;
             case UNAVAILABLE, OWNER_MISMATCH -> Status.UNAVAILABLE;
             case NONDETERMINISTIC -> Status.FAILED_PRECONDITION;
+            case UNAUTHENTICATED -> Status.UNAUTHENTICATED;
             case PERMISSION_DENIED -> Status.PERMISSION_DENIED;
             case UNIMPLEMENTED -> Status.UNIMPLEMENTED;
         };
@@ -94,6 +95,7 @@ public final class InternalRpc {
             case RESOURCE_EXHAUSTED -> Code.RESOURCE_EXHAUSTED;
             case DEADLINE_EXCEEDED -> Code.DEADLINE_EXCEEDED;
             case UNAVAILABLE -> Code.UNAVAILABLE;
+            case UNAUTHENTICATED -> Code.UNAUTHENTICATED;
             case PERMISSION_DENIED -> Code.PERMISSION_DENIED;
             case UNIMPLEMENTED -> Code.UNIMPLEMENTED;
             default -> Code.UNAVAILABLE;

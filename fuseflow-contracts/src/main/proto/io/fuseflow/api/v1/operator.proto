@@ -18,6 +18,76 @@ service OperatorService {
   rpc AddSearchAttributes(AddSearchAttributesRequest) returns (AddSearchAttributesResponse);
   rpc ListSearchAttributes(ListSearchAttributesRequest) returns (ListSearchAttributesResponse);
   rpc RemoveSearchAttributes(RemoveSearchAttributesRequest) returns (RemoveSearchAttributesResponse);
+  rpc GetWorkerVersioningRules(GetWorkerVersioningRulesRequest) returns (GetWorkerVersioningRulesResponse);
+  rpc UpdateWorkerVersioningRules(UpdateWorkerVersioningRulesRequest) returns (UpdateWorkerVersioningRulesResponse);
+  rpc UpdateTaskQueueRateLimit(UpdateTaskQueueRateLimitRequest) returns (UpdateTaskQueueRateLimitResponse);
+  rpc DescribeCluster(DescribeClusterRequest) returns (DescribeClusterResponse);
+  rpc CreateApiKey(CreateApiKeyRequest) returns (CreateApiKeyResponse);
+  rpc RevokeApiKey(RevokeApiKeyRequest) returns (RevokeApiKeyResponse);
+}
+
+message GetWorkerVersioningRulesRequest {
+  string namespace = 1;
+  string task_queue = 2;
+}
+
+message GetWorkerVersioningRulesResponse {
+  string versioning_json = 1;
+}
+
+message UpdateWorkerVersioningRulesRequest {
+  string namespace = 1;
+  string task_queue = 2;
+  string versioning_json = 3;
+}
+
+message UpdateWorkerVersioningRulesResponse {
+  string versioning_json = 1;
+}
+
+message UpdateTaskQueueRateLimitRequest {
+  string namespace = 1;
+  string task_queue = 2;
+  optional int32 rate_limit_ops_per_sec = 3;
+}
+
+message UpdateTaskQueueRateLimitResponse {
+  optional int32 rate_limit_ops_per_sec = 1;
+}
+
+message DescribeClusterRequest {
+}
+
+message ServiceNodeInfo {
+  string node_id = 1;
+  string role = 2;
+  string address = 3;
+  google.protobuf.Timestamp heartbeat_at = 4;
+}
+
+message DescribeClusterResponse {
+  int32 shard_count = 1;
+  repeated ServiceNodeInfo nodes = 2;
+  string store_backend = 3;
+}
+
+message CreateApiKeyRequest {
+  string namespace = 1;
+  string scope = 2;
+}
+
+message CreateApiKeyResponse {
+  string key_id = 1;
+  string api_key = 2;
+  string namespace = 3;
+  string scope = 4;
+}
+
+message RevokeApiKeyRequest {
+  string key_id = 1;
+}
+
+message RevokeApiKeyResponse {
 }
 
 message SearchAttributeDefinition {

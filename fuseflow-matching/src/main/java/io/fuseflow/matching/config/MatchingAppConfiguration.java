@@ -7,6 +7,8 @@ import io.fuseflow.persistence.postgres.PostgresTaskStore;
 import io.fuseflow.persistence.spi.MetadataStore;
 import io.fuseflow.persistence.spi.TaskStore;
 
+import io.micrometer.core.instrument.Gauge;
+import io.micrometer.core.instrument.binder.MeterBinder;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -76,5 +78,28 @@ public class MatchingAppConfiguration {
             @Value("${fuseflow.matching.tick-interval:1s}") Duration tickInterval,
             @Value("${fuseflow.matching.renew-interval:5s}") Duration renewInterval) {
         return new MatchingRuntime(engine, tickInterval, renewInterval);
+    }
+
+    @Bean
+    public MeterBinder matchingMetrics(MatchingRuntime runtime) {
+        return registry -> {
+            for (String name :
+                    java.util.List.of(
+                            "workflow_tasks_enqueued",
+                            "activity_tasks_enqueued",
+                            "query_tasks_enqueued",
+                            "workflow_tasks_dispatched",
+                            "activity_tasks_dispatched",
+                            "query_tasks_dispatched",
+                            "tasks_acked",
+                            "sticky_partitions_expired",
+                            "no_poller_alerts")) {
+                Gauge.builder(
+                                "fuseflow.matching." + name,
+                                runtime,
+                                value -> value.metrics().getOrDefault(name, 0L))
+                        .register(registry);
+            }
+        };
     }
 }

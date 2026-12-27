@@ -268,7 +268,7 @@ final class ActivityTaskHandler {
         List<ShardTask> tasks =
                 new ArrayList<>(
                         WorkflowTaskScheduler.scheduleIfAbsent(
-                                context.shardId(), execution, state, events, now));
+                                support, execution, state, events, now));
         tasks.add(HistorySupport.replicationTask(execution, events, now));
         commitTransition(context, events, tasks, state, HistorySupport.lastEventId(events), now);
         support.ackMatchingTask(token, MatchingTaskKind.ACTIVITY);
@@ -333,7 +333,7 @@ final class ActivityTaskHandler {
         } else {
             tasks.addAll(
                     WorkflowTaskScheduler.scheduleIfAbsent(
-                            context.shardId(), execution, state, events, now));
+                            support, execution, state, events, now));
         }
         tasks.add(HistorySupport.replicationTask(execution, events, now));
         commitTransition(context, events, tasks, state, HistorySupport.lastEventId(events), now);
@@ -367,7 +367,7 @@ final class ActivityTaskHandler {
         List<ShardTask> tasks =
                 new ArrayList<>(
                         WorkflowTaskScheduler.scheduleIfAbsent(
-                                context.shardId(), execution, state, events, now));
+                                support, execution, state, events, now));
         tasks.add(HistorySupport.replicationTask(execution, events, now));
         commitTransition(context, events, tasks, state, HistorySupport.lastEventId(events), now);
         support.ackMatchingTask(token, MatchingTaskKind.ACTIVITY);
@@ -539,7 +539,7 @@ final class ActivityTaskHandler {
         } else {
             tasks.addAll(
                     WorkflowTaskScheduler.scheduleIfAbsent(
-                            shardId, execution, state, events, now));
+                            support, execution, state, events, now));
         }
         tasks.add(HistorySupport.replicationTask(execution, events, now));
         long lastEventId = HistorySupport.lastEventId(events);

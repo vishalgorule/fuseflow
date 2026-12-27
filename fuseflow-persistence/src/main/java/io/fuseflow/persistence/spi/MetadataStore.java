@@ -1,6 +1,9 @@
 package io.fuseflow.persistence.spi;
 
+import io.fuseflow.persistence.spi.model.ApiKeyRecord;
 import io.fuseflow.persistence.spi.model.ArchiveIndexRecord;
+import io.fuseflow.persistence.spi.model.DashboardUser;
+import io.fuseflow.persistence.spi.model.RefreshTokenRecord;
 import io.fuseflow.persistence.spi.model.ClusterMetadata;
 import io.fuseflow.persistence.spi.model.Namespace;
 import io.fuseflow.persistence.spi.model.RequestIdRecord;
@@ -143,4 +146,28 @@ public interface MetadataStore {
     ArchiveIndexRecord getLatestArchiveIndex(UUID namespaceId, String workflowId);
 
     void deleteTaskQueues(UUID namespaceId);
+
+    DashboardUser createUser(DashboardUser user);
+
+    DashboardUser getUserByUsername(String username);
+
+    DashboardUser getUserById(UUID userId);
+
+    List<DashboardUser> listUsers();
+
+    DashboardUser updateUser(DashboardUser user);
+
+    void createRefreshToken(RefreshTokenRecord token);
+
+    RefreshTokenRecord getRefreshToken(String tokenHash);
+
+    void revokeRefreshToken(String tokenHash, Instant revokedAt);
+
+    ApiKeyRecord createApiKey(ApiKeyRecord apiKey);
+
+    ApiKeyRecord getApiKeyByHash(String keyHash);
+
+    List<ApiKeyRecord> listApiKeys();
+
+    void revokeApiKey(UUID keyId, Instant revokedAt);
 }

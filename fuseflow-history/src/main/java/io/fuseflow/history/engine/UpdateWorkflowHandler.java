@@ -69,7 +69,7 @@ final class UpdateWorkflowHandler {
         List<HistoryEvent> events = new ArrayList<>();
         List<ShardTask> tasks = new ArrayList<>();
         List<ShardTask> scheduled =
-                WorkflowTaskScheduler.scheduleIfAbsent(shardId, execution, state, events, now);
+                WorkflowTaskScheduler.scheduleIfAbsent(support, execution, state, events, now);
         tasks.addAll(scheduled);
         if (!events.isEmpty()) {
             tasks.add(HistorySupport.replicationTask(execution, events, now));

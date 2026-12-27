@@ -297,7 +297,10 @@ final class FakeExecutionStore implements ExecutionStore {
                                 request.searchAttributesJson() == null
                                         ? existing.searchAttributesJson()
                                         : request.searchAttributesJson())
-                        .buildId(existing.buildId())
+                        .buildId(
+                                request.buildId() == null
+                                        ? existing.buildId()
+                                        : request.buildId())
                         .parentWorkflowId(existing.parentWorkflowId())
                         .rootWorkflowId(existing.rootWorkflowId())
                         .requestId(existing.requestId())

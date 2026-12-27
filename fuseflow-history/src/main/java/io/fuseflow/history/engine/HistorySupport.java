@@ -206,8 +206,15 @@ final class HistorySupport {
 
     ExecutionUpdateResult apply(ExecutionUpdateRequest request) {
         try {
-            ExecutionUpdateResult result = executionStore.updateExecution(request);
-            notifyHistoryChanged(request.namespaceId(), request.workflowId());
+            ExecutionUpdateRequest effective = request;
+            if (request.buildId() == null) {
+                String eventBuildId = eventBuildId(request.events());
+                if (eventBuildId != null) {
+                    effective = request.withBuildId(eventBuildId);
+                }
+            }
+            ExecutionUpdateResult result = executionStore.updateExecution(effective);
+            notifyHistoryChanged(effective.namespaceId(), effective.workflowId());
             return result;
         } catch (StoreException.Fenced e) {
             shards.release(request.shardId());
@@ -219,6 +226,22 @@ final class HistorySupport {
         } catch (StoreException.InvalidArgument e) {
             throw new HistoryException(Code.INVALID_ARGUMENT, e.getMessage());
         }
+    }
+
+    private static String eventBuildId(List<HistoryEvent> events) {
+        String buildId = null;
+        for (HistoryEvent event : events) {
+            if (!EventTypes.WORKFLOW_EXECUTION_STARTED.equals(event.eventType())
+                    && !EventTypes.WORKFLOW_TASK_SCHEDULED.equals(event.eventType())) {
+                continue;
+            }
+            Map<String, Object> data = Json.readMap(event.dataJson());
+            String value = Json.string(data, HistoryFields.BUILD_ID);
+            if (value != null && !value.isBlank()) {
+                buildId = value;
+            }
+        }
+        return buildId;
     }
 
     Object historyWaitLock(UUID namespaceId, String workflowId) {

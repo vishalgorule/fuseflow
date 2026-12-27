@@ -481,7 +481,8 @@ public final class PostgresExecutionStore implements ExecutionStore {
                                     + " close_time = :closeTime,"
                                     + " search_attributes = COALESCE(CAST(:searchAttributes AS jsonb),"
                                     + " search_attributes),"
-                                    + " retention_days = COALESCE(:retentionDays, retention_days)"
+                                    + " retention_days = COALESCE(:retentionDays, retention_days),"
+                                    + " build_id = COALESCE(:buildId, build_id)"
                                     + " WHERE shard_id = :shardId AND namespace_id = :namespaceId"
                                     + " AND workflow_id = :workflowId AND run_id = :runId";
                     jdbc.sql(updateSql)
@@ -491,6 +492,7 @@ public final class PostgresExecutionStore implements ExecutionStore {
                             .param("closeTime", ts(newCloseTime))
                             .param("searchAttributes", request.searchAttributesJson(), Types.VARCHAR)
                             .param("retentionDays", request.retentionDays(), Types.INTEGER)
+                            .param("buildId", request.buildId(), Types.VARCHAR)
                             .param("shardId", request.shardId())
                             .param("namespaceId", request.namespaceId())
                             .param("workflowId", request.workflowId())

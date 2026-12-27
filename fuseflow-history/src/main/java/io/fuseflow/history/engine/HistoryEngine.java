@@ -562,10 +562,30 @@ public final class HistoryEngine {
 
     /** Number of open runs in a namespace. Used by namespace graceful delete. */
     public long countOpenExecutions(UUID namespaceId) {
-        return support.visibilityStore()
-                .count(
-                        namespaceId,
-                        VisibilityQuery.builder().status(WorkflowStatus.RUNNING).build());
+        VisibilityQuery query =
+                VisibilityQuery.builder().status(WorkflowStatus.RUNNING).build();
+        long open = 0;
+        String token = null;
+        while (true) {
+            VisibilityPage page =
+                    support.visibilityStore()
+                            .list(namespaceId, query, OrderBy.START_TIME_ASC, token, 200);
+            for (VisibilityRecord run : page.items()) {
+                CurrentExecution current =
+                        support.executionStore()
+                                .getCurrentExecution(
+                                        support.shardIdFor(namespaceId, run.workflowId()),
+                                        namespaceId,
+                                        run.workflowId());
+                if (current != null && current.status() == WorkflowStatus.RUNNING) {
+                    open++;
+                }
+            }
+            token = page.nextPageToken();
+            if (token == null || token.isBlank()) {
+                return open;
+            }
+        }
     }
 
     /**

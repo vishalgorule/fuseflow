@@ -100,6 +100,30 @@ final class MatchingMonitor {
         boolean uncovered =
                 (normalReady > 0 && !normalHasPollers)
                         || (stickyReady > 0 && !stickyHasPollers);
+        List<String> uncoveredBuilds = new java.util.ArrayList<>();
+        long versionReady = 0;
+        for (Partition partition : taskStore.listPartitions(key.namespaceId(), key.queueName())) {
+            if (!partition.partitionKey().startsWith(MatchingEngine.VERSION_PREFIX)) {
+                continue;
+            }
+            BacklogStats stats =
+                    taskStore.backlogStats(
+                            key.namespaceId(), key.queueName(), partition.partitionKey());
+            if (stats.readyCount() <= 0) {
+                continue;
+            }
+            versionReady += stats.readyCount();
+            String buildId = versionBuildId(partition.partitionKey());
+            if (buildId == null
+                    || !pollers.hasActiveBuildPollers(
+                            key.namespaceId(), key.queueName(), buildId, now)) {
+                uncovered = true;
+                if (buildId != null) {
+                    uncoveredBuilds.add(buildId);
+                }
+            }
+        }
+        ready += versionReady;
         if (ready <= 0 || !uncovered) {
             noPollerSince.remove(key);
             alerted.remove(key);
@@ -113,10 +137,12 @@ final class MatchingMonitor {
         if (alerted.add(key)) {
             metrics.increment("no_poller_alerts");
             log.warn(
-                    "Task queue has ready backlog and no pollers: namespace={} queue={} ready={} since={}",
+                    "Task queue has ready backlog and no pollers: runbook=docs/runbooks.md#task-queue-with-no-poller"
+                            + " namespace={} queue={} ready={} uncoveredBuilds={} since={}",
                     key.namespaceId(),
                     key.queueName(),
                     ready,
+                    uncoveredBuilds,
                     since);
         }
         return true;
@@ -142,6 +168,14 @@ final class MatchingMonitor {
             ready += stats.readyCount();
         }
         return ready;
+    }
+
+    private static String versionBuildId(String partitionKey) {
+        int end = partitionKey.lastIndexOf(':');
+        if (end <= MatchingEngine.VERSION_PREFIX.length()) {
+            return null;
+        }
+        return partitionKey.substring(MatchingEngine.VERSION_PREFIX.length(), end);
     }
 
     private long stickyReadyBacklog(UUID namespaceId, String queueName) {

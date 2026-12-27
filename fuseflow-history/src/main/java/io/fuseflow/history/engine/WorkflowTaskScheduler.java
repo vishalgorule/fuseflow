@@ -20,7 +20,7 @@ final class WorkflowTaskScheduler {
     }
 
     static List<ShardTask> scheduleIfAbsent(
-            int shardId,
+            HistorySupport support,
             ExecutionRecord execution,
             WorkflowState state,
             List<HistoryEvent> events,
@@ -28,33 +28,45 @@ final class WorkflowTaskScheduler {
         if (state.hasOpenWorkflowTask()) {
             return List.of();
         }
-        return scheduleNext(shardId, execution, state, events, now, 1);
+        return scheduleNext(support, execution, state, events, now, 1);
     }
 
     static List<ShardTask> scheduleNext(
-            int shardId,
+            HistorySupport support,
             ExecutionRecord execution,
             WorkflowState state,
             List<HistoryEvent> events,
             Instant now,
             int attempt) {
-        return scheduleNext(shardId, execution, state, events, now, attempt, now);
+        return scheduleNext(support, execution, state, events, now, attempt, now);
     }
 
     static List<ShardTask> scheduleNext(
-            int shardId,
+            HistorySupport support,
             ExecutionRecord execution,
             WorkflowState state,
             List<HistoryEvent> events,
             Instant now,
             int attempt,
             Instant eligibleAt) {
+        WorkflowVersioning.Resolution versioning =
+                WorkflowVersioning.resolve(
+                        support.metadataStore(),
+                        execution.namespaceId(),
+                        execution.workflowId(),
+                        execution.taskQueue(),
+                        execution.buildId());
+        String buildId = versioning.buildId();
+        boolean versioned = versioning.versioned();
+        if (versioned) {
+            state.clearStickyHint();
+        }
         long lastEventId =
                 events.isEmpty()
                         ? Math.max(0, execution.nextEventId() - 1)
                         : HistorySupport.lastEventId(events);
         long nextEventId = lastEventId + 1;
-        boolean sticky = state.hasStickyHint();
+        boolean sticky = !versioned && state.hasStickyHint();
         String stickyQueueName = sticky ? state.stickyQueueName() : null;
         long stickyTimeoutMs =
                 sticky ? state.stickyTimeoutMs() : HistorySupport.DEFAULT_STICKY_TIMEOUT_MS;
@@ -67,6 +79,9 @@ final class WorkflowTaskScheduler {
         scheduledData.put(HistoryFields.STICKY_QUEUE_NAME, stickyQueueName);
         scheduledData.put(HistoryFields.STICKY_SCHEDULE_TO_START_TIMEOUT_MS, stickyTimeoutMs);
         scheduledData.put(HistoryFields.PREVIOUS_STARTED_EVENT_ID, previousStartedEventId);
+        if (buildId != null) {
+            scheduledData.put(HistoryFields.BUILD_ID, buildId);
+        }
         HistoryEvent scheduled =
                 new HistoryEvent(
                         nextEventId,
@@ -88,9 +103,12 @@ final class WorkflowTaskScheduler {
         payload.put(HistoryFields.STICKY_SCHEDULE_TO_START_TIMEOUT_MS, stickyTimeoutMs);
         payload.put(HistoryFields.PREVIOUS_STARTED_EVENT_ID, previousStartedEventId);
         payload.put(HistoryFields.WORKFLOW_TASK_TIMEOUT_MS, state.workflowTaskTimeoutMs());
+        if (buildId != null) {
+            payload.put(HistoryFields.BUILD_ID, buildId);
+        }
         ShardTask transfer =
                 ShardTask.builder()
-                        .shardId(shardId)
+                        .shardId(execution.shardId())
                         .kind(ShardTaskKind.TRANSFER)
                         .type(EventTypes.SHARD_TASK_ADD_WORKFLOW_TASK)
                         .namespaceId(execution.namespaceId())

@@ -1,5 +1,6 @@
 package io.fuseflow.api.client;
 
+import io.fuseflow.api.metrics.TracePropagationInterceptor;
 import io.fuseflow.contracts.model.PollActivityTaskRequest;
 import io.fuseflow.contracts.model.PollWorkflowTaskRequest;
 import io.fuseflow.contracts.model.PolledActivityTask;
@@ -44,7 +45,9 @@ public final class GrpcHistoryClient implements HistoryClient, AutoCloseable {
 
     public GrpcHistoryClient(ManagedChannel channel, Duration rpcTimeout) {
         this.channel = channel;
-        this.stub = HistoryServiceGrpc.newBlockingStub(channel);
+        this.stub =
+                HistoryServiceGrpc.newBlockingStub(channel)
+                        .withInterceptors(new TracePropagationInterceptor());
         this.rpcTimeout = rpcTimeout == null ? DEFAULT_TIMEOUT : rpcTimeout;
     }
 

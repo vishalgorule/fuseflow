@@ -25,6 +25,7 @@ import io.fuseflow.api.v1.RespondWorkflowTaskFailedRequest;
 import io.fuseflow.api.v1.StickyAttributes;
 import io.fuseflow.api.v1.WorkerCommand;
 import io.fuseflow.api.v1.WorkflowServiceGrpc;
+import io.fuseflow.contracts.model.WorkerVersioningRules;
 import io.fuseflow.sdk.annotation.ActivityInterface;
 import io.fuseflow.sdk.annotation.ActivityMethod;
 import io.fuseflow.sdk.annotation.WorkflowInterface;
@@ -53,6 +54,7 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -162,7 +164,21 @@ public final class Worker implements AutoCloseable {
                     this.stub.withInterceptors(
                             MetadataUtils.newAttachHeadersInterceptor(metadata));
         }
-        this.partitionCount = describePartitionCount();
+        DescribeTaskQueueResponse description = describeQueue();
+        try {
+            WorkerVersioningRules rules =
+                    WorkerVersioningRules.parse(
+                            description.getVersioningJson().isBlank()
+                                    ? null
+                                    : description.getVersioningJson());
+            if (rules.enabled() && (buildId == null || buildId.isBlank())) {
+                throw new IllegalStateException(
+                        "buildId is required when task queue has versioning rules");
+            }
+        } catch (IllegalArgumentException e) {
+            throw new IllegalStateException("Stored versioning rules are invalid", e);
+        }
+        this.partitionCount = Math.max(1, description.getPartitionCount());
         this.workflowPool =
                 Executors.newFixedThreadPool(
                         maxWorkflowTaskConcurrency, daemonFactory("fuseflow-worker-wf-"));
@@ -192,7 +208,7 @@ public final class Worker implements AutoCloseable {
         }
         running = false;
         started = false;
-        pollers.shutdownNow();
+        pollers.shutdown();
         try {
             pollers.awaitTermination(1, TimeUnit.SECONDS);
         } catch (InterruptedException e) {
@@ -313,19 +329,17 @@ public final class Worker implements AutoCloseable {
         return response.getCancelRequested();
     }
 
-    private int describePartitionCount() {
+    private DescribeTaskQueueResponse describeQueue() {
         try {
-            DescribeTaskQueueResponse description =
-                    stub.withDeadlineAfter(10, TimeUnit.SECONDS)
-                            .describeTaskQueue(
-                                    DescribeTaskQueueRequest.newBuilder()
-                                            .setNamespace(namespace)
-                                            .setTaskQueue(taskQueue)
-                                            .build());
-            return Math.max(1, description.getPartitionCount());
+            return stub.withDeadlineAfter(10, TimeUnit.SECONDS)
+                    .describeTaskQueue(
+                            DescribeTaskQueueRequest.newBuilder()
+                                    .setNamespace(namespace)
+                                    .setTaskQueue(taskQueue)
+                                    .build());
         } catch (StatusRuntimeException e) {
             if (e.getStatus().getCode() == io.grpc.Status.Code.NOT_FOUND) {
-                return 1;
+                return DescribeTaskQueueResponse.getDefaultInstance();
             }
             throw e;
         }
@@ -353,11 +367,7 @@ public final class Worker implements AutoCloseable {
                 PollWorkflowTaskQueueResponse response =
                         stub.withDeadlineAfter(POLL_DEADLINE_SECONDS, TimeUnit.SECONDS)
                                 .pollWorkflowTaskQueue(request.build());
-                if (response.hasQuery()) {
-                    workflowPool.submit(() -> handleQueryTask(response));
-                } else if (!response.getTaskToken().isEmpty()) {
-                    workflowPool.submit(() -> handleWorkflowTask(response));
-                }
+                dispatchWorkflowTask(response);
             } catch (StatusRuntimeException e) {
                 if (!running) {
                     return;
@@ -385,7 +395,7 @@ public final class Worker implements AutoCloseable {
         log.fine("Starting sticky poller: stickyQueue=" + stickyQueue);
         while (running) {
             try {
-                PollWorkflowTaskQueueRequest request =
+                PollWorkflowTaskQueueRequest.Builder requestBuilder =
                         PollWorkflowTaskQueueRequest.newBuilder()
                                 .setNamespace(namespace)
                                 .setTaskQueue(taskQueue)
@@ -395,16 +405,15 @@ public final class Worker implements AutoCloseable {
                                                 .setTaskQueue(stickyQueue)
                                                 .setScheduleToStartTimeoutMs(
                                                         stickyScheduleToStartTimeoutMs)
-                                                .build())
-                                .build();
+                                                .build());
+                if (buildId != null && !buildId.isBlank()) {
+                    requestBuilder.setBuildId(buildId);
+                }
+                PollWorkflowTaskQueueRequest request = requestBuilder.build();
                 PollWorkflowTaskQueueResponse response =
                         stub.withDeadlineAfter(POLL_DEADLINE_SECONDS, TimeUnit.SECONDS)
                                 .pollWorkflowTaskQueue(request);
-                if (response.hasQuery()) {
-                    workflowPool.submit(() -> handleQueryTask(response));
-                } else if (!response.getTaskToken().isEmpty()) {
-                    workflowPool.submit(() -> handleWorkflowTask(response));
-                }
+                dispatchWorkflowTask(response);
             } catch (StatusRuntimeException e) {
                 if (!running) {
                     return;
@@ -430,18 +439,21 @@ public final class Worker implements AutoCloseable {
     private void pollActivityLoop(int pollerIndex) {
         while (running) {
             try {
-                PollActivityTaskQueueRequest request =
+                PollActivityTaskQueueRequest.Builder requestBuilder =
                         PollActivityTaskQueueRequest.newBuilder()
                                 .setNamespace(namespace)
                                 .setTaskQueue(taskQueue)
                                 .setIdentity(identity)
-                                .setPartition(pollerIndex % Math.max(1, partitionCount))
-                                .build();
+                                .setPartition(pollerIndex % Math.max(1, partitionCount));
+                if (buildId != null && !buildId.isBlank()) {
+                    requestBuilder.setBuildId(buildId);
+                }
+                PollActivityTaskQueueRequest request = requestBuilder.build();
                 PollActivityTaskQueueResponse response =
                         stub.withDeadlineAfter(POLL_DEADLINE_SECONDS, TimeUnit.SECONDS)
                                 .pollActivityTaskQueue(request);
                 if (!response.getTaskToken().isEmpty()) {
-                    activityPool.submit(() -> handleActivityTask(response));
+                    dispatchActivityTask(response);
                 }
             } catch (StatusRuntimeException e) {
                 if (!running) {
@@ -462,6 +474,66 @@ public final class Worker implements AutoCloseable {
                 log.log(Level.WARNING, "Activity poll failed", e);
                 sleepQuietly(200);
             }
+        }
+    }
+
+    private void dispatchWorkflowTask(PollWorkflowTaskQueueResponse response) {
+        if (running) {
+            try {
+                if (response.hasQuery()) {
+                    workflowPool.submit(() -> handleQueryTask(response));
+                } else if (!response.getTaskToken().isEmpty()) {
+                    workflowPool.submit(() -> handleWorkflowTask(response));
+                }
+                return;
+            } catch (RejectedExecutionException ignored) {
+                // The worker stopped between the poll and the submit.
+            }
+        }
+        abandonWorkflowTask(response);
+    }
+
+    private void abandonWorkflowTask(PollWorkflowTaskQueueResponse response) {
+        if (response.getTaskToken().isEmpty()) {
+            return;
+        }
+        try {
+            stub.withDeadlineAfter(5, TimeUnit.SECONDS)
+                    .respondWorkflowTaskFailed(
+                            RespondWorkflowTaskFailedRequest.newBuilder()
+                                    .setTaskToken(response.getTaskToken())
+                                    .setCause("WORKER_SHUTDOWN")
+                                    .setFailure(jsonBytes(Map.of("message", "Worker shutting down")))
+                                    .setIdentity(identity)
+                                    .build());
+        } catch (RuntimeException ignored) {
+            // The task lease expires on the server if the failure response cannot be sent.
+        }
+    }
+
+    private void dispatchActivityTask(PollActivityTaskQueueResponse response) {
+        if (running) {
+            try {
+                activityPool.submit(() -> handleActivityTask(response));
+                return;
+            } catch (RejectedExecutionException ignored) {
+                // The worker stopped between the poll and the submit.
+            }
+        }
+        try {
+            stub.withDeadlineAfter(5, TimeUnit.SECONDS)
+                    .respondActivityTaskFailed(
+                            RespondActivityTaskFailedRequest.newBuilder()
+                                    .setTaskToken(response.getTaskToken())
+                                    .setFailure(
+                                            jsonBytes(
+                                                    Map.of(
+                                                            "errorType", "WorkerShutdown",
+                                                            "message", "Worker shutting down")))
+                                    .setIdentity(identity)
+                                    .build());
+        } catch (RuntimeException ignored) {
+            // The task lease expires on the server if the failure response cannot be sent.
         }
     }
 

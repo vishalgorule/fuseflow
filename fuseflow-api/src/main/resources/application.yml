@@ -1,4 +1,6 @@
 spring:
+  lifecycle:
+    timeout-per-shutdown-phase: 30s
   application:
     name: fuseflow-api
   grpc:
@@ -15,6 +17,16 @@ fuseflow:
     group-id: ${FUSEFLOW_EXECUTION_GROUP_ID:exec-1}
   migrate-on-start: ${FUSEFLOW_MIGRATE_ON_START:false}
   bootstrap-topology-on-start: ${FUSEFLOW_BOOTSTRAP_TOPOLOGY_ON_START:true}
+  auth:
+    enabled: ${FUSEFLOW_AUTH_ENABLED:true}
+    jwt-secret: ${FUSEFLOW_JWT_SECRET:fuseflow-local-dev-jwt-secret-change-before-production}
+    session-ttl: ${FUSEFLOW_SESSION_TTL:15m}
+    refresh-ttl: ${FUSEFLOW_REFRESH_TTL:30d}
+    api-key-rate-limit-rps: ${FUSEFLOW_API_KEY_RATE_LIMIT_RPS:200}
+    login-max-attempts: ${FUSEFLOW_LOGIN_MAX_ATTEMPTS:10}
+    login-window: ${FUSEFLOW_LOGIN_WINDOW:60s}
+    bootstrap-admin-username: ${FUSEFLOW_BOOTSTRAP_ADMIN_USERNAME:}
+    bootstrap-admin-password: ${FUSEFLOW_BOOTSTRAP_ADMIN_PASSWORD:}
   history:
     endpoint: ${FUSEFLOW_HISTORY_ENDPOINT:localhost:9091}
     inprocess-name: ${FUSEFLOW_HISTORY_INPROCESS_NAME:}
@@ -24,7 +36,12 @@ fuseflow:
     inprocess-name: ${FUSEFLOW_MATCHING_INPROCESS_NAME:}
     rpc-timeout: ${FUSEFLOW_MATCHING_RPC_TIMEOUT:30s}
 
+logging:
+  pattern:
+    correlation: "[requestId:%X{requestId:-}] "
+
 server:
+  shutdown: graceful
   port: ${FUSEFLOW_API_PORT:8080}
 
 management:
@@ -34,7 +51,7 @@ management:
     web:
       base-path: /
       exposure:
-        include: health
+        include: health,info,metrics,prometheus
   endpoint:
     health:
       probes:

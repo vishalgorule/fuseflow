@@ -362,7 +362,7 @@ public abstract class AbstractStorageContractTest {
         assertNotNull(created.clusterId());
         assertEquals(256, created.shardCount());
         assertEquals(1L, created.ringVersion());
-        assertEquals("6", created.schemaVersion());
+        assertEquals("7", created.schemaVersion());
 
         // A second call keeps the existing cluster and does not add another group.
         ClusterMetadata again =

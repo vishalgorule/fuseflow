@@ -1,5 +1,7 @@
 package io.fuseflow.api.config;
 
+import io.fuseflow.api.auth.JwtService;
+import io.fuseflow.api.auth.PasswordHasher;
 import io.fuseflow.api.client.GrpcHistoryClient;
 import io.fuseflow.api.client.GrpcMatchingClient;
 import io.fuseflow.api.client.HistoryClient;
@@ -42,6 +44,20 @@ public class ApiConfiguration {
     @Bean
     public ShardMap shardMap(@Value("${fuseflow.shard-count:4096}") int shardCount) {
         return new ShardMap(shardCount);
+    }
+
+    @Bean
+    public PasswordHasher passwordHasher() {
+        return new PasswordHasher();
+    }
+
+    @Bean
+    public JwtService jwtService(
+            @Value("${fuseflow.auth.jwt-secret:fuseflow-local-dev-jwt-secret-change-before-production}")
+                    String secret,
+            @Value("${fuseflow.auth.session-ttl:15m}") Duration sessionTtl,
+            Clock clock) {
+        return new JwtService(secret, sessionTtl, clock);
     }
 
     @Bean
