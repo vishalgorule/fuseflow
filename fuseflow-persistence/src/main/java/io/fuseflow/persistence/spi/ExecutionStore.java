@@ -8,6 +8,10 @@ import io.fuseflow.persistence.spi.model.ExecutionUpdateRequest;
 import io.fuseflow.persistence.spi.model.ExecutionUpdateResult;
 import io.fuseflow.contracts.model.HistoryEvent;
 import io.fuseflow.persistence.spi.model.ShardLease;
+import io.fuseflow.persistence.spi.model.ShardChecksum;
+import io.fuseflow.persistence.spi.model.ShardSnapshot;
+import io.fuseflow.persistence.spi.model.ShardChecksum;
+import io.fuseflow.persistence.spi.model.ShardSnapshot;
 import io.fuseflow.persistence.spi.model.ShardState;
 import io.fuseflow.persistence.spi.model.ShardTask;
 import io.fuseflow.persistence.spi.model.ShardTask.ShardTaskKind;
@@ -102,4 +106,58 @@ public interface ExecutionStore {
      */
     int deleteExecutionData(
             int shardId, UUID namespaceId, String workflowId, UUID runId, Long upToEventId);
+
+    /**
+     * Exports every execution row of one shard as a consistent snapshot. Used by the shard move
+     * worker; optional for backends that do not support shard groups.
+     */
+    default ShardSnapshot exportShard(int shardId) {
+        throw new UnsupportedOperationException("Shard export is not supported by this store");
+    }
+
+    /**
+     * Replaces all execution rows of one shard with the given snapshot. Must be idempotent so a
+     * crash during a shard move can repeat the copy step safely.
+     */
+    default void importShard(ShardSnapshot snapshot) {
+        throw new UnsupportedOperationException("Shard import is not supported by this store");
+    }
+
+    /**
+     * Returns row counts and a deterministic digest for one shard.
+     */
+    default ShardChecksum checksumShard(int shardId) {
+        throw new UnsupportedOperationException("Shard checksum is not supported by this store");
+    }
+
+    /**
+     * Deletes every execution row of one shard after a move flip and safety window.
+     */
+    default void deleteShardData(int shardId) {
+        throw new UnsupportedOperationException("Shard delete is not supported by this store");
+    }
+
+    /**
+     * Fences the current owner of a shard, clears the lease, and raises {@code range_id}. Returns
+     * the new shard state with {@code owner_id} null.
+     */
+    default ShardState fenceShard(int shardId) {
+        throw new UnsupportedOperationException("Shard fencing is not supported by this store");
+    }
+
+    /**
+     * Raises {@code range_id} on a shard to a value higher than {@code minRangeId} and clears any
+     * owner. Used when a moved shard activates on its new shard group.
+     */
+    default ShardState raiseShardRange(int shardId, long minRangeId) {
+        throw new UnsupportedOperationException("Shard range update is not supported by this store");
+    }
+
+    /**
+     * Releases ownership of one shard without knowing the old owner, used by graceful drain and
+     * rebalance. Returns true when an owner was cleared.
+     */
+    default boolean releaseOwnedShard(int shardId) {
+        throw new UnsupportedOperationException("Shard release is not supported by this store");
+    }
 }

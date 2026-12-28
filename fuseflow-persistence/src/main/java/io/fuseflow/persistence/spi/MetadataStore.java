@@ -12,6 +12,7 @@ import io.fuseflow.persistence.spi.model.ScheduleRun;
 import io.fuseflow.persistence.spi.model.SearchAttribute;
 import io.fuseflow.persistence.spi.model.ServiceNode;
 import io.fuseflow.persistence.spi.model.ShardGroup;
+import io.fuseflow.persistence.spi.model.ShardMove;
 import io.fuseflow.persistence.spi.model.ShardPlacement;
 import io.fuseflow.persistence.spi.model.TaskQueueMetadata;
 
@@ -102,6 +103,56 @@ public interface MetadataStore {
     List<ShardPlacement> listShardPlacements();
 
     ShardPlacement getShardPlacement(int shardId);
+
+    /**
+     * Inserts a new shard group and raises {@code ring_version} in one transaction. Fails with
+     * {@link StoreException.AlreadyExists} when the group id exists and with
+     * {@link StoreException.Conflict} when the expected ring version differs.
+     */
+    ClusterMetadata addShardGroup(ShardGroup group, long expectedRingVersion);
+
+    /**
+     * Atomically stores a placement plan: updates every placement row in {@code placements} and
+     * inserts the new moves in {@code moves}. Existing non-terminal moves are kept.
+     */
+    ClusterMetadata applyShardPlan(
+            long ringVersion,
+            List<ShardPlacement> placements,
+            List<ShardMove> moves);
+
+    List<ShardMove> listShardMoves();
+
+    ShardMove getShardMove(UUID moveId);
+
+    /**
+     * Moves a shard placement to the target group in ACTIVE state at the new version. Returns the
+     * updated placement.
+     */
+    ShardPlacement flipShardPlacement(
+            int shardId, String groupId, long version, Instant updatedAt);
+
+    /**
+     * Updates one move row when its current state equals {@code expectedState}. Returns false when
+     * another worker already advanced or retried the move.
+     */
+    boolean updateShardMove(
+            UUID moveId,
+            ShardMove.State expectedState,
+            ShardMove.State newState,
+            Instant updatedAt,
+            Instant finishedAt,
+            String error,
+            int attempt);
+
+    /**
+     * Starts a planned move by changing its state from {@code PLANNED} to {@code FENCING}.
+     */
+    ShardMove startShardMove(UUID moveId, Instant now);
+
+    /**
+     * Resets one failed move to FENCING so the move worker resumes it.
+     */
+    ShardMove retryShardMove(UUID moveId, Instant now);
 
     Schedule createSchedule(Schedule schedule);
 

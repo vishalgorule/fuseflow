@@ -24,12 +24,19 @@ final class ShardOwnership {
     private final ExecutionStore executionStore;
     private final String nodeId;
     private final Duration leaseTtl;
+    private final int maxOwnedShards;
     private final Map<Integer, Long> ownedShards = new ConcurrentHashMap<>();
 
     ShardOwnership(ExecutionStore executionStore, String nodeId, Duration leaseTtl) {
+        this(executionStore, nodeId, leaseTtl, 0);
+    }
+
+    ShardOwnership(
+            ExecutionStore executionStore, String nodeId, Duration leaseTtl, int maxOwnedShards) {
         this.executionStore = executionStore;
         this.nodeId = nodeId;
         this.leaseTtl = leaseTtl;
+        this.maxOwnedShards = maxOwnedShards;
     }
 
     long ensureOwned(int shardId) {
@@ -37,6 +44,7 @@ final class ShardOwnership {
         if (owned != null) {
             return owned;
         }
+        requireCapacity();
         ShardState state = executionStore.claimShard(shardId, nodeId, leaseTtl);
         if (state == null) {
             ShardState current = executionStore.getShardState(shardId);
@@ -78,6 +86,72 @@ final class ShardOwnership {
             }
         } catch (RuntimeException e) {
             log.warn("Shard lease renewal failed", e);
+        }
+    }
+
+    /**
+     * Claims expired or unowned shards up to the per-pass limit and the node capacity. Used by the
+     * failure take-over loop and the rebalance coordinator's target nodes.
+     */
+    int claimExpired(java.util.List<ShardState> states, java.time.Instant now, int maxClaims) {
+        if (states == null || states.isEmpty() || maxClaims < 1) {
+            return 0;
+        }
+        int claimed = 0;
+        for (ShardState state : states) {
+            if (claimed >= maxClaims) {
+                break;
+            }
+            if (ownedShards.containsKey(state.shardId())) {
+                continue;
+            }
+            boolean free = state.ownerId() == null;
+            boolean expired =
+                    state.leaseExpiresAt() != null && !state.leaseExpiresAt().isAfter(now);
+            if (!free && !expired) {
+                continue;
+            }
+            if (maxOwnedShards > 0 && ownedShards.size() >= maxOwnedShards) {
+                break;
+            }
+            try {
+                ShardState claimedState =
+                        executionStore.claimShard(state.shardId(), nodeId, leaseTtl);
+                if (claimedState != null) {
+                    ownedShards.put(state.shardId(), claimedState.rangeId());
+                    claimed++;
+                }
+            } catch (RuntimeException e) {
+                log.warn("Failed to claim shard {} during take-over", state.shardId(), e);
+            }
+        }
+        return claimed;
+    }
+
+    void releaseAll() {
+        Map<Integer, Long> snapshot = Map.copyOf(ownedShards);
+        for (Map.Entry<Integer, Long> entry : snapshot.entrySet()) {
+            try {
+                executionStore.releaseShard(entry.getKey(), nodeId, entry.getValue());
+            } catch (RuntimeException e) {
+                log.warn("Failed to release shard {} during drain", entry.getKey(), e);
+            }
+            ownedShards.remove(entry.getKey(), entry.getValue());
+        }
+    }
+
+    int capacity() {
+        return maxOwnedShards;
+    }
+
+    private void requireCapacity() {
+        if (maxOwnedShards > 0 && ownedShards.size() >= maxOwnedShards) {
+            throw new HistoryException(
+                    Code.RESOURCE_EXHAUSTED,
+                    "History node shard capacity reached: "
+                            + ownedShards.size()
+                            + "/"
+                            + maxOwnedShards);
         }
     }
 

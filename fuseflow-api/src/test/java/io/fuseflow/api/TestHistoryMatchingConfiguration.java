@@ -8,11 +8,14 @@ import io.fuseflow.history.grpc.HistoryGrpcService;
 import io.fuseflow.matching.engine.MatchingEngine;
 import io.fuseflow.matching.engine.MatchingRuntime;
 import io.fuseflow.matching.grpc.MatchingGrpcService;
+import io.fuseflow.persistence.migration.PersistenceMigrations;
 import io.fuseflow.persistence.postgres.PostgresExecutionStore;
 import io.fuseflow.persistence.postgres.PostgresTaskStore;
 import io.fuseflow.persistence.postgres.PostgresVisibilityStore;
+import io.fuseflow.persistence.routing.ExecutionGroupEndpoints;
+import io.fuseflow.persistence.routing.ExecutionGroups;
 import io.fuseflow.persistence.routing.PlacementCache;
-import io.fuseflow.persistence.routing.RoutingExecutionStore;
+import io.fuseflow.persistence.routing.ShardMoveWorker;
 import io.fuseflow.persistence.spi.ArchivalStore;
 import io.fuseflow.persistence.spi.ExecutionStore;
 import io.fuseflow.persistence.spi.MetadataStore;
@@ -27,11 +30,13 @@ import io.grpc.inprocess.InProcessServerBuilder;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
 
 import javax.sql.DataSource;
 import java.io.IOException;
 import java.time.Clock;
 import java.time.Duration;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
@@ -44,12 +49,48 @@ import java.util.concurrent.TimeUnit;
 public class TestHistoryMatchingConfiguration {
 
     @Bean
-    public ExecutionStore executionStore(
+    public ExecutionGroups executionGroups(
             DataSource dataSource,
-            PlacementCache placementCache,
-            @Value("${fuseflow.execution.group-id:exec-1}") String groupId) {
-        PostgresExecutionStore groupStore = new PostgresExecutionStore(dataSource);
-        return new RoutingExecutionStore(placementCache, Map.of(groupId, groupStore));
+            @Value("${fuseflow.execution.group-id:exec-1}") String defaultGroupId,
+            @Value("${fuseflow.execution.groups:}") String groupEndpoints,
+            @Value("${spring.datasource.url:}") String defaultUrl,
+            @Value("${spring.datasource.username:fuseflow}") String username,
+            @Value("${spring.datasource.password:fuseflow}") String password,
+            @Value("${fuseflow.migrate-on-start:false}") boolean migrateOnStart) {
+        Map<String, ExecutionStore> stores = new LinkedHashMap<>();
+        for (ExecutionGroupEndpoints.GroupEndpoint endpoint :
+                ExecutionGroupEndpoints.parse(groupEndpoints, defaultGroupId, defaultUrl)) {
+            DataSource groupSource;
+            if (endpoint.jdbcUrl().equals(defaultUrl) || groupEndpoints.isBlank()) {
+                groupSource = dataSource;
+            } else {
+                DriverManagerDataSource extra =
+                        new DriverManagerDataSource(endpoint.jdbcUrl(), username, password);
+                if (migrateOnStart) {
+                    PersistenceMigrations.migrateAndVerify(extra);
+                }
+                groupSource = extra;
+            }
+            stores.put(endpoint.groupId(), new PostgresExecutionStore(groupSource));
+        }
+        return new ExecutionGroups(stores);
+    }
+
+    @Bean
+    public ExecutionStore executionStore(
+            ExecutionGroups executionGroups, PlacementCache placementCache) {
+        return executionGroups.routing(placementCache);
+    }
+
+    @Bean
+    public ShardMoveWorker shardMoveWorker(
+            MetadataStore metadataStore,
+            ExecutionGroups executionGroups,
+            Clock clock,
+            @Value("${fuseflow.history.shard-move.safety-window:30s}") Duration safetyWindow,
+            @Value("${fuseflow.history.shard-move.wave-size:8}") int waveSize) {
+        return new ShardMoveWorker(
+                metadataStore, executionGroups.stores(), clock, safetyWindow, waveSize);
     }
 
     @Bean
@@ -89,7 +130,9 @@ public class TestHistoryMatchingConfiguration {
             @Value("${fuseflow.matching.max-ready-backlog-per-partition:100000}")
                     long maxReadyBacklogPerPartition,
             @Value("${fuseflow.matching.default-partition-count:4}")
-                    int defaultPartitionCount) {
+                    int defaultPartitionCount,
+            @Value("${fuseflow.matching.max-partitions-per-node:0}")
+                    int maxPartitionsPerNode) {
         return new MatchingEngine(
                 taskStore,
                 metadataStore,
@@ -103,7 +146,8 @@ public class TestHistoryMatchingConfiguration {
                 pollerActiveWindow,
                 alertWindow,
                 maxReadyBacklogPerPartition,
-                defaultPartitionCount);
+                defaultPartitionCount,
+                maxPartitionsPerNode);
     }
 
     @Bean(destroyMethod = "close")
@@ -133,8 +177,9 @@ public class TestHistoryMatchingConfiguration {
     public MatchingRuntime matchingRuntime(
             MatchingEngine matchingEngine,
             @Value("${fuseflow.matching.tick-interval:1s}") Duration tickInterval,
-            @Value("${fuseflow.matching.renew-interval:5s}") Duration renewInterval) {
-        return new MatchingRuntime(matchingEngine, tickInterval, renewInterval);
+            @Value("${fuseflow.matching.renew-interval:5s}") Duration renewInterval,
+            @Value("${fuseflow.matching.claim-interval:0s}") Duration claimInterval) {
+        return new MatchingRuntime(matchingEngine, tickInterval, renewInterval, claimInterval);
     }
 
     @Bean
@@ -156,7 +201,8 @@ public class TestHistoryMatchingConfiguration {
             @Value("${fuseflow.history.shard-lease-ttl:20s}") Duration shardLeaseTtl,
             @Value("${fuseflow.history.retention-override:PT0S}") Duration retentionOverride,
             @Value("${fuseflow.history.archive-alert-window:5m}") Duration archiveAlertWindow,
-            Clock clock) {
+            Clock clock,
+            @Value("${fuseflow.history.max-shards-per-node:0}") int maxShardsPerNode) {
         Duration effectiveOverride =
                 retentionOverride == null || retentionOverride.isZero()
                         ? null
@@ -173,7 +219,9 @@ public class TestHistoryMatchingConfiguration {
                 clock,
                 archivalStore,
                 effectiveOverride,
-                archiveAlertWindow);
+                archiveAlertWindow,
+                HistoryEngine.DEFAULT_LONG_POLL_TIMEOUT,
+                maxShardsPerNode);
     }
 
     @Bean(destroyMethod = "close")
@@ -193,9 +241,18 @@ public class TestHistoryMatchingConfiguration {
     @Bean(initMethod = "start", destroyMethod = "close")
     public HistoryRuntime historyRuntime(
             HistoryEngine historyEngine,
+            ShardMoveWorker shardMoveWorker,
             @Value("${fuseflow.history.tick-interval:100ms}") Duration tickInterval,
-            @Value("${fuseflow.history.renew-interval:5s}") Duration renewInterval) {
-        return new HistoryRuntime(historyEngine, tickInterval, renewInterval);
+            @Value("${fuseflow.history.renew-interval:5s}") Duration renewInterval,
+            @Value("${fuseflow.history.claim-interval:0s}") Duration claimInterval,
+            @Value("${fuseflow.history.shard-move.interval:0s}") Duration moveInterval) {
+        return new HistoryRuntime(
+                historyEngine,
+                tickInterval,
+                renewInterval,
+                claimInterval,
+                moveInterval,
+                shardMoveWorker);
     }
 
     public static final class InProcessServer implements AutoCloseable {

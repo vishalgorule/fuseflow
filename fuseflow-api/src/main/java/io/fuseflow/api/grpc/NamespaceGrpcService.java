@@ -2,6 +2,7 @@ package io.fuseflow.api.grpc;
 
 import io.fuseflow.api.auth.AuthEnforcer;
 import io.fuseflow.api.auth.AuthService;
+import io.fuseflow.api.cluster.ClusterAdminService;
 import io.fuseflow.api.namespace.NamespaceService;
 import io.fuseflow.api.service.SearchAttributeService;
 import io.fuseflow.api.service.TaskQueueService;
@@ -10,8 +11,10 @@ import io.fuseflow.contracts.error.HistoryException.Code;
 import io.fuseflow.contracts.json.Json;
 import io.fuseflow.persistence.spi.MetadataStore;
 import io.fuseflow.persistence.spi.model.Namespace;
+import io.fuseflow.persistence.routing.ShardPlanner;
 import io.fuseflow.persistence.spi.model.SearchAttribute;
 import io.fuseflow.persistence.spi.model.ServiceNode;
+import io.fuseflow.persistence.spi.model.ShardMove;
 import io.fuseflow.persistence.spi.model.TaskQueueMetadata;
 
 import io.grpc.stub.StreamObserver;
@@ -38,6 +41,7 @@ public class NamespaceGrpcService
     private final AuthService authService;
     private final AuthEnforcer authEnforcer;
     private final MetadataStore metadataStore;
+    private final ClusterAdminService clusterAdminService;
     private final Clock clock;
 
     public NamespaceGrpcService(
@@ -47,6 +51,7 @@ public class NamespaceGrpcService
             AuthService authService,
             AuthEnforcer authEnforcer,
             MetadataStore metadataStore,
+            ClusterAdminService clusterAdminService,
             Clock clock) {
         this.namespaceService = namespaceService;
         this.searchAttributeService = searchAttributeService;
@@ -54,6 +59,7 @@ public class NamespaceGrpcService
         this.authService = authService;
         this.authEnforcer = authEnforcer;
         this.metadataStore = metadataStore;
+        this.clusterAdminService = clusterAdminService;
         this.clock = clock;
     }
 
@@ -335,11 +341,15 @@ public class NamespaceGrpcService
             StreamObserver<io.fuseflow.api.v1.DescribeClusterResponse> responseObserver) {
         try {
             authEnforcer.requireAdmin();
-            var metadata = metadataStore.getClusterMetadata();
+            ClusterAdminService.View view = clusterAdminService.describe();
             io.fuseflow.api.v1.DescribeClusterResponse.Builder response =
                     io.fuseflow.api.v1.DescribeClusterResponse.newBuilder()
-                            .setShardCount(metadata == null ? 0 : metadata.shardCount())
-                            .setStoreBackend("postgres");
+                            .setShardCount(view.shardCount())
+                            .setStoreBackend("postgres")
+                            .setRingVersion(view.ringVersion());
+            if (view.preset() != null && !view.preset().isBlank()) {
+                response.setPreset(view.preset());
+            }
             for (ServiceNode node :
                     metadataStore.listLiveNodes(clock.instant().minusSeconds(60))) {
                 response.addNodes(
@@ -349,6 +359,83 @@ public class NamespaceGrpcService
                                 .setAddress(node.address())
                                 .setHeartbeatAt(GrpcSupport.timestamp(node.heartbeatAt()))
                                 .build());
+            }
+            for (ClusterAdminService.GroupView group : view.shardGroups()) {
+                response.addShardGroups(toProto(group));
+            }
+            for (ClusterAdminService.MoveView move : view.shardMoves()) {
+                response.addShardMoves(toProto(move));
+            }
+            responseObserver.onNext(response.build());
+            responseObserver.onCompleted();
+        } catch (RuntimeException e) {
+            responseObserver.onError(GrpcErrors.toStatus(e));
+        }
+    }
+
+    @Override
+    public void addShardGroup(
+            io.fuseflow.api.v1.AddShardGroupRequest request,
+            StreamObserver<io.fuseflow.api.v1.AddShardGroupResponse> responseObserver) {
+        try {
+            authEnforcer.requireAdmin();
+            ClusterAdminService.GroupView added =
+                    clusterAdminService.addShardGroup(
+                            request.getGroupId(),
+                            request.getEndpoint(),
+                            request.hasWeight() ? request.getWeight() : null);
+            io.fuseflow.api.v1.AddShardGroupResponse.Builder response =
+                    io.fuseflow.api.v1.AddShardGroupResponse.newBuilder()
+                            .setShardGroup(toProto(added));
+            ClusterAdminService.View view = clusterAdminService.describe();
+            response.setRingVersion(view.ringVersion());
+            for (ClusterAdminService.GroupView group : view.shardGroups()) {
+                response.addShardGroups(toProto(group));
+            }
+            responseObserver.onNext(response.build());
+            responseObserver.onCompleted();
+        } catch (RuntimeException e) {
+            responseObserver.onError(GrpcErrors.toStatus(e));
+        }
+    }
+
+    @Override
+    public void planRebalance(
+            io.fuseflow.api.v1.PlanRebalanceRequest request,
+            StreamObserver<io.fuseflow.api.v1.PlanRebalanceResponse> responseObserver) {
+        try {
+            authEnforcer.requireAdmin();
+            ShardPlanner.PlanResult plan = clusterAdminService.planRebalance();
+            io.fuseflow.api.v1.PlanRebalanceResponse.Builder response =
+                    io.fuseflow.api.v1.PlanRebalanceResponse.newBuilder()
+                            .setRingVersion(plan.ringVersion())
+                            .setShardCount(plan.shardCount())
+                            .setMovedShards(plan.movedShards());
+            for (ShardMove move : plan.moves()) {
+                response.addShardMoves(toProto(move));
+            }
+            responseObserver.onNext(response.build());
+            responseObserver.onCompleted();
+        } catch (RuntimeException e) {
+            responseObserver.onError(GrpcErrors.toStatus(e));
+        }
+    }
+
+    @Override
+    public void startMove(
+            io.fuseflow.api.v1.StartMoveRequest request,
+            StreamObserver<io.fuseflow.api.v1.StartMoveResponse> responseObserver) {
+        try {
+            authEnforcer.requireAdmin();
+            List<ShardMove> moves =
+                    clusterAdminService.startMove(
+                            request.hasShardId() ? request.getShardId() : null,
+                            request.getMaxShards(),
+                            request.getRetryFailed());
+            io.fuseflow.api.v1.StartMoveResponse.Builder response =
+                    io.fuseflow.api.v1.StartMoveResponse.newBuilder();
+            for (ShardMove move : moves) {
+                response.addShardMoves(toProto(move));
             }
             responseObserver.onNext(response.build());
             responseObserver.onCompleted();
@@ -433,5 +520,56 @@ public class NamespaceGrpcService
                 .setType(attribute.type().wireName())
                 .setCreatedAt(GrpcSupport.timestamp(attribute.createdAt()))
                 .build();
+    }
+
+    private static io.fuseflow.api.v1.ShardGroupInfo toProto(
+            ClusterAdminService.GroupView group) {
+        return io.fuseflow.api.v1.ShardGroupInfo.newBuilder()
+                .setGroupId(group.groupId())
+                .setEndpoint(group.endpoint())
+                .setWeight(group.weight())
+                .setStatus(group.status())
+                .setAddedAt(GrpcSupport.timestamp(group.addedAt()))
+                .setShardCount(group.shardCount())
+                .build();
+    }
+
+    private static io.fuseflow.api.v1.ShardMoveInfo toProto(ShardMove move) {
+        io.fuseflow.api.v1.ShardMoveInfo.Builder builder =
+                io.fuseflow.api.v1.ShardMoveInfo.newBuilder()
+                        .setMoveId(move.moveId().toString())
+                        .setShardId(move.shardId())
+                        .setFromGroup(move.fromGroup())
+                        .setToGroup(move.toGroup())
+                        .setState(move.state().name())
+                        .setStartedAt(GrpcSupport.timestamp(move.startedAt()))
+                        .setAttempt(move.attempt());
+        if (move.finishedAt() != null) {
+            builder.setFinishedAt(GrpcSupport.timestamp(move.finishedAt()));
+        }
+        if (move.error() != null) {
+            builder.setError(move.error());
+        }
+        return builder.build();
+    }
+
+    private static io.fuseflow.api.v1.ShardMoveInfo toProto(
+            ClusterAdminService.MoveView move) {
+        io.fuseflow.api.v1.ShardMoveInfo.Builder builder =
+                io.fuseflow.api.v1.ShardMoveInfo.newBuilder()
+                        .setMoveId(move.moveId())
+                        .setShardId(move.shardId())
+                        .setFromGroup(move.fromGroup())
+                        .setToGroup(move.toGroup())
+                        .setState(move.state())
+                        .setStartedAt(GrpcSupport.timestamp(move.startedAt()))
+                        .setAttempt(move.attempt());
+        if (move.finishedAt() != null) {
+            builder.setFinishedAt(GrpcSupport.timestamp(move.finishedAt()));
+        }
+        if (move.error() != null) {
+            builder.setError(move.error());
+        }
+        return builder.build();
     }
 }

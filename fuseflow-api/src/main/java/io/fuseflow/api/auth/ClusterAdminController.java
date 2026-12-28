@@ -1,60 +1,100 @@
 package io.fuseflow.api.auth;
 
-import io.fuseflow.persistence.spi.MetadataStore;
-import io.fuseflow.persistence.spi.model.ClusterMetadata;
-import io.fuseflow.persistence.spi.model.ServiceNode;
+import io.fuseflow.api.cluster.ClusterAdminService;
+import io.fuseflow.persistence.routing.ShardPlanner;
+import io.fuseflow.persistence.spi.model.ShardMove;
 
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-import java.time.Clock;
-import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
 /**
- * Cluster status endpoint for operators.
+ * Cluster status and shard-group operations for operators.
  */
 @RestController
 @RequestMapping("/v1/admin/cluster")
 public class ClusterAdminController {
 
-    private final MetadataStore metadataStore;
-    private final Clock clock;
+    private final ClusterAdminService clusterAdminService;
 
-    public ClusterAdminController(MetadataStore metadataStore, Clock clock) {
-        this.metadataStore = metadataStore;
-        this.clock = clock;
+    public ClusterAdminController(ClusterAdminService clusterAdminService) {
+        this.clusterAdminService = clusterAdminService;
     }
 
     @GetMapping
-    public Map<String, Object> describe() {
-        ClusterMetadata metadata = metadataStore.getClusterMetadata();
-        Instant liveAfter = clock.instant().minusSeconds(60);
-        List<ServiceNode> nodes = metadataStore.listLiveNodes(liveAfter);
-        List<Map<String, Object>> nodeViews = nodes.stream().map(ClusterAdminController::nodeView).toList();
-        long historyNodes =
-                nodes.stream().filter(node -> node.role() == ServiceNode.NodeRole.HISTORY).count();
-        long matchingNodes =
-                nodes.stream().filter(node -> node.role() == ServiceNode.NodeRole.MATCHING).count();
+    public ClusterAdminService.View describe() {
+        return clusterAdminService.describe();
+    }
+
+    @PostMapping("/shard-groups")
+    public ClusterAdminService.GroupView addShardGroup(@RequestBody Map<String, Object> body) {
+        return clusterAdminService.addShardGroup(
+                stringValue(body, "groupId"),
+                stringValue(body, "endpoint"),
+                intValue(body, "weight"));
+    }
+
+    @PostMapping("/plan-rebalance")
+    public Map<String, Object> planRebalance() {
+        ShardPlanner.PlanResult result = clusterAdminService.planRebalance();
         Map<String, Object> response = new LinkedHashMap<>();
-        response.put("shardCount", metadata == null ? 0 : metadata.shardCount());
-        response.put("ringVersion", metadata == null ? 0 : metadata.ringVersion());
-        response.put("nodes", nodeViews);
-        response.put("historyNodes", historyNodes);
-        response.put("matchingNodes", matchingNodes);
-        response.put("storeBackend", "postgres");
+        response.put("ringVersion", result.ringVersion());
+        response.put("shardCount", result.shardCount());
+        response.put("movedShards", result.movedShards());
+        response.put("moves", result.moves());
         return response;
     }
 
-    private static Map<String, Object> nodeView(ServiceNode node) {
-        Map<String, Object> view = new LinkedHashMap<>();
-        view.put("nodeId", node.nodeId());
-        view.put("role", node.role().name());
-        view.put("address", node.address());
-        view.put("heartbeatAt", node.heartbeatAt());
-        return view;
+    @PostMapping("/moves")
+    public List<ShardMove> startMove(@RequestBody(required = false) Map<String, Object> body) {
+        Integer shardId = intValue(body, "shardId");
+        int maxShards = intValue(body, "maxShards") == null ? 0 : intValue(body, "maxShards");
+        boolean retryFailed = boolValue(body, "retryFailed");
+        return clusterAdminService.startMove(shardId, maxShards, retryFailed);
+    }
+
+    @GetMapping("/moves")
+    public List<ShardMove> listMoves() {
+        return clusterAdminService.listShardMoves();
+    }
+
+    private static String stringValue(Map<String, Object> body, String key) {
+        if (body == null) {
+            return null;
+        }
+        Object value = body.get(key);
+        return value instanceof String text ? text : null;
+    }
+
+    private static Integer intValue(Map<String, Object> body, String key) {
+        if (body == null) {
+            return null;
+        }
+        Object value = body.get(key);
+        if (value instanceof Number number) {
+            return number.intValue();
+        }
+        if (value instanceof String text && !text.isBlank()) {
+            try {
+                return Integer.parseInt(text.trim());
+            } catch (NumberFormatException e) {
+                return null;
+            }
+        }
+        return null;
+    }
+
+    private static boolean boolValue(Map<String, Object> body, String key) {
+        if (body == null) {
+            return false;
+        }
+        Object value = body.get(key);
+        return value instanceof Boolean flag && flag;
     }
 }

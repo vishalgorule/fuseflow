@@ -19,11 +19,13 @@ fuseflow:
     poll-interval: ${FUSEFLOW_MATCHING_POLL_INTERVAL:50ms}
     tick-interval: ${FUSEFLOW_MATCHING_TICK_INTERVAL:1s}
     renew-interval: ${FUSEFLOW_MATCHING_RENEW_INTERVAL:5s}
+    claim-interval: ${FUSEFLOW_MATCHING_CLAIM_INTERVAL:2s}
     workflow-delivery-lease: ${FUSEFLOW_MATCHING_WORKFLOW_DELIVERY_LEASE:15s}
     activity-delivery-lease: ${FUSEFLOW_MATCHING_ACTIVITY_DELIVERY_LEASE:305s}
     poller-active-window: ${FUSEFLOW_MATCHING_POLLER_ACTIVE_WINDOW:30s}
     alert-window: ${FUSEFLOW_MATCHING_ALERT_WINDOW:60s}
     max-ready-backlog-per-partition: ${FUSEFLOW_MATCHING_MAX_READY_BACKLOG_PER_PARTITION:100000}
+    max-partitions-per-node: ${FUSEFLOW_MATCHING_MAX_PARTITIONS_PER_NODE:0}
 
 server:
   shutdown: graceful

@@ -164,6 +164,38 @@ public final class HistoryEngine {
             Duration retentionOverride,
             Duration archiveAlertWindow,
             Duration longPollTimeout) {
+        this(
+                executionStore,
+                metadataStore,
+                visibilityStore,
+                matching,
+                shardMap,
+                nodeId,
+                nodeAddress,
+                shardLeaseTtl,
+                clock,
+                archivalStore,
+                retentionOverride,
+                archiveAlertWindow,
+                longPollTimeout,
+                0);
+    }
+
+    public HistoryEngine(
+            ExecutionStore executionStore,
+            MetadataStore metadataStore,
+            VisibilityStore visibilityStore,
+            MatchingStub matching,
+            ShardMap shardMap,
+            String nodeId,
+            String nodeAddress,
+            Duration shardLeaseTtl,
+            Clock clock,
+            ArchivalStore archivalStore,
+            Duration retentionOverride,
+            Duration archiveAlertWindow,
+            Duration longPollTimeout,
+            int maxShardsPerNode) {
         Duration leaseTtl = shardLeaseTtl == null ? DEFAULT_SHARD_LEASE_TTL : shardLeaseTtl;
         Clock effectiveClock = clock == null ? Clock.systemUTC() : clock;
         this.clock = effectiveClock;
@@ -173,7 +205,8 @@ public final class HistoryEngine {
                         : longPollTimeout;
         this.nodeAddress =
                 nodeAddress == null || nodeAddress.isBlank() ? nodeId : nodeAddress;
-        ShardOwnership shards = new ShardOwnership(executionStore, nodeId, leaseTtl);
+        ShardOwnership shards =
+                new ShardOwnership(executionStore, nodeId, leaseTtl, maxShardsPerNode);
         this.support =
                 new HistorySupport(
                         executionStore,
@@ -443,6 +476,21 @@ public final class HistoryEngine {
 
     public void renewOwnedShards() {
         support.shards().renewOwned();
+    }
+
+    /**
+     * Scans shard states for free or expired leases and claims a few within this node's capacity.
+     */
+    public int claimUnownedShardsOnce(int maxClaims) {
+        List<ShardState> states = support.executionStore().listShardStates();
+        return support.shards().claimExpired(states, clock.instant(), maxClaims);
+    }
+
+    /**
+     * Releases all shards owned by this node during graceful shutdown.
+     */
+    public void releaseOwnedShards() {
+        support.shards().releaseAll();
     }
 
     public Map<Integer, Long> ownedShards() {

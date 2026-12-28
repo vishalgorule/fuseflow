@@ -55,7 +55,9 @@ public class MatchingAppConfiguration {
             @Value("${fuseflow.matching.max-ready-backlog-per-partition:100000}")
                     long maxReadyBacklogPerPartition,
             @Value("${fuseflow.matching.default-partition-count:4}")
-                    int defaultPartitionCount) {
+                    int defaultPartitionCount,
+            @Value("${fuseflow.matching.max-partitions-per-node:0}")
+                    int maxPartitionsPerNode) {
         return new MatchingEngine(
                 taskStore,
                 metadataStore,
@@ -69,15 +71,17 @@ public class MatchingAppConfiguration {
                 pollerActiveWindow,
                 alertWindow,
                 maxReadyBacklogPerPartition,
-                defaultPartitionCount);
+                defaultPartitionCount,
+                maxPartitionsPerNode);
     }
 
     @Bean(initMethod = "start", destroyMethod = "close")
     public MatchingRuntime matchingRuntime(
             MatchingEngine engine,
             @Value("${fuseflow.matching.tick-interval:1s}") Duration tickInterval,
-            @Value("${fuseflow.matching.renew-interval:5s}") Duration renewInterval) {
-        return new MatchingRuntime(engine, tickInterval, renewInterval);
+            @Value("${fuseflow.matching.renew-interval:5s}") Duration renewInterval,
+            @Value("${fuseflow.matching.claim-interval:2s}") Duration claimInterval) {
+        return new MatchingRuntime(engine, tickInterval, renewInterval, claimInterval);
     }
 
     @Bean

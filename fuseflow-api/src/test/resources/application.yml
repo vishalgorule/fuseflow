@@ -13,8 +13,11 @@ spring:
 
 fuseflow:
   shard-count: ${FUSEFLOW_SHARD_COUNT:4096}
+  cluster:
+    preset: ${FUSEFLOW_CLUSTER_PRESET:}
   execution:
     group-id: ${FUSEFLOW_EXECUTION_GROUP_ID:exec-1}
+    groups: ${FUSEFLOW_EXECUTION_GROUP_ENDPOINTS:${FUSEFLOW_EXECUTION_JDBC_URLS:}}
   migrate-on-start: ${FUSEFLOW_MIGRATE_ON_START:false}
   bootstrap-topology-on-start: ${FUSEFLOW_BOOTSTRAP_TOPOLOGY_ON_START:true}
   auth:

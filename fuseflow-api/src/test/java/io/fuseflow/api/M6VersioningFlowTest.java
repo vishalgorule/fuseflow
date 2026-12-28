@@ -205,15 +205,17 @@ class M6VersioningFlowTest {
 
     @Test
     void versionedBuildWithoutPollersRaisesAlert() throws Exception {
+        String alertQueue = QUEUE + "-alert";
         putRules(
+                alertQueue,
                 Map.of(
                         "mode", "PINNED",
                         "assignmentRules", java.util.List.of(Map.of("ruleId", "r1", "buildId", "new"))));
         String workflowId = "alert-" + System.nanoTime();
-        startWorkflow(workflowId, "new");
+        startWorkflow(alertQueue, workflowId, "new");
         Thread.sleep(350);
         HttpResponse<String> described =
-                send("GET", "/v1/namespaces/" + NAMESPACE + "/task-queues/" + QUEUE, null);
+                send("GET", "/v1/namespaces/" + NAMESPACE + "/task-queues/" + alertQueue, null);
         assertEquals(200, described.statusCode(), described.body());
         Map<String, Object> body = Json.readMap(described.body());
         assertTrue(Json.boolValue(body, "noPollerAlert", false));
@@ -238,10 +240,14 @@ class M6VersioningFlowTest {
     }
 
     private void startWorkflow(String workflowId, String buildId) throws Exception {
+        startWorkflow(QUEUE, workflowId, buildId);
+    }
+
+    private void startWorkflow(String queue, String workflowId, String buildId) throws Exception {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("workflowId", workflowId);
         body.put("workflowType", "StepWorkflow");
-        body.put("taskQueue", QUEUE);
+        body.put("taskQueue", queue);
         body.put("input", Map.of());
         if (buildId != null) {
             body.put("buildId", buildId);
@@ -252,10 +258,14 @@ class M6VersioningFlowTest {
     }
 
     private void putRules(Map<String, Object> rules) throws Exception {
+        putRules(QUEUE, rules);
+    }
+
+    private void putRules(String queue, Map<String, Object> rules) throws Exception {
         HttpResponse<String> response =
                 send(
                         "PUT",
-                        "/v1/namespaces/" + NAMESPACE + "/task-queues/" + QUEUE + "/versioning-rules",
+                        "/v1/namespaces/" + NAMESPACE + "/task-queues/" + queue + "/versioning-rules",
                         rules);
         assertEquals(200, response.statusCode(), response.body());
         Map<String, Object> body = Json.readMap(response.body());

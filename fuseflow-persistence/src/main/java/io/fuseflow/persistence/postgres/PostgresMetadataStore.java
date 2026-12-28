@@ -17,6 +17,7 @@ import io.fuseflow.persistence.spi.model.SearchAttribute.SearchAttributeType;
 import io.fuseflow.persistence.spi.model.ServiceNode;
 import io.fuseflow.persistence.spi.model.ServiceNode.NodeRole;
 import io.fuseflow.persistence.spi.model.ShardGroup;
+import io.fuseflow.persistence.spi.model.ShardMove;
 import io.fuseflow.persistence.spi.model.ShardPlacement;
 import io.fuseflow.persistence.spi.model.TaskQueueMetadata;
 import org.springframework.dao.DataAccessException;
@@ -586,6 +587,264 @@ public final class PostgresMetadataStore implements MetadataStore {
                                 .query((rs, rowNum) -> mapShardPlacement(rs))
                                 .optional()
                                 .orElse(null));
+    }
+
+    @Override
+    public ClusterMetadata addShardGroup(ShardGroup group, long expectedRingVersion) {
+        return tx.execute(
+                status -> {
+                    jdbc.sql("SELECT pg_advisory_xact_lock(hashtext('fuseflow.cluster_metadata'))")
+                            .query((rs, rowNum) -> 1)
+                            .single();
+                    ClusterMetadata current =
+                            jdbc.sql("SELECT * FROM " + schema + ".cluster_metadata LIMIT 1")
+                                    .query((rs, rowNum) -> mapClusterMetadata(rs))
+                                    .optional()
+                                    .orElse(null);
+                    if (current == null) {
+                        throw new StoreException.NotFound("Cluster topology is not initialized");
+                    }
+                    if (current.ringVersion() != expectedRingVersion) {
+                        throw new StoreException.Conflict(
+                                "Ring version mismatch: expected "
+                                        + expectedRingVersion
+                                        + " but found "
+                                        + current.ringVersion());
+                    }
+                    try {
+                        jdbc.sql(
+                                        "INSERT INTO "
+                                                + schema
+                                                + ".shard_groups (group_id, endpoint, weight, status,"
+                                                + " added_at) VALUES (:groupId, :endpoint, :weight,"
+                                                + " :status, :addedAt)")
+                                .param("groupId", group.groupId())
+                                .param("endpoint", group.endpoint())
+                                .param("weight", group.weight())
+                                .param("status", group.status().name())
+                                .param("addedAt", ts(group.addedAt()))
+                                .update();
+                    } catch (DataAccessException e) {
+                        if (PostgresSupport.isUniqueViolation(e)) {
+                            throw new StoreException.AlreadyExists(
+                                    "Shard group already exists: " + group.groupId());
+                        }
+                        throw e;
+                    }
+                    long nextVersion = current.ringVersion() + 1;
+                    jdbc.sql(
+                                    "UPDATE "
+                                            + schema
+                                            + ".cluster_metadata SET ring_version = :ringVersion")
+                            .param("ringVersion", nextVersion)
+                            .update();
+                    return new ClusterMetadata(
+                            current.clusterId(),
+                            current.shardCount(),
+                            nextVersion,
+                            current.createdAt(),
+                            current.schemaVersion());
+                });
+    }
+
+    @Override
+    public ClusterMetadata applyShardPlan(
+            long ringVersion, List<ShardPlacement> placements, List<ShardMove> moves) {
+        return tx.execute(
+                status -> {
+                    jdbc.sql("SELECT pg_advisory_xact_lock(hashtext('fuseflow.cluster_metadata'))")
+                            .query((rs, rowNum) -> 1)
+                            .single();
+                    ClusterMetadata current =
+                            jdbc.sql("SELECT * FROM " + schema + ".cluster_metadata LIMIT 1")
+                                    .query((rs, rowNum) -> mapClusterMetadata(rs))
+                                    .optional()
+                                    .orElse(null);
+                    if (current == null) {
+                        throw new StoreException.NotFound("Cluster topology is not initialized");
+                    }
+                    String updatePlacement =
+                            "UPDATE "
+                                    + schema
+                                    + ".shard_placement SET group_id = :groupId, status = :status,"
+                                    + " version = :version, updated_at = :updatedAt"
+                                    + " WHERE shard_id = :shardId";
+                    JdbcClient.BatchSpec placementBatch = jdbc.sql(updatePlacement).batch();
+                    for (ShardPlacement placement : placements) {
+                        placementBatch.entry(
+                                entry ->
+                                        entry.param("groupId", placement.groupId())
+                                                .param("status", placement.status().name())
+                                                .param("version", placement.version())
+                                                .param("updatedAt", ts(placement.updatedAt()))
+                                                .param("shardId", placement.shardId()));
+                    }
+                    placementBatch.update();
+                    for (ShardMove move : moves) {
+                        Long active =
+                                jdbc.sql(
+                                                "SELECT count(*) FROM "
+                                                        + schema
+                                                        + ".shard_moves WHERE shard_id = :shardId"
+                                                        + " AND state NOT IN ('DONE', 'FAILED')")
+                                        .param("shardId", move.shardId())
+                                        .query((rs, rowNum) -> rs.getLong(1))
+                                        .single();
+                        if (active != null && active > 0) {
+                            continue;
+                        }
+                        jdbc.sql(
+                                        "INSERT INTO "
+                                                + schema
+                                                + ".shard_moves (move_id, shard_id, from_group,"
+                                                + " to_group, state, started_at, updated_at, attempt,"
+                                                + " error) VALUES (:moveId, :shardId, :fromGroup,"
+                                                + " :toGroup, :state, :startedAt, :updatedAt, :attempt,"
+                                                + " :error)")
+                                .param("moveId", move.moveId())
+                                .param("shardId", move.shardId())
+                                .param("fromGroup", move.fromGroup())
+                                .param("toGroup", move.toGroup())
+                                .param("state", move.state().name())
+                                .param("startedAt", ts(move.startedAt()))
+                                .param("updatedAt", ts(move.updatedAt()))
+                                .param("attempt", move.attempt())
+                                .param("error", move.error())
+                                .update();
+                    }
+                    return current;
+                });
+    }
+
+    @Override
+    public List<ShardMove> listShardMoves() {
+        return tx.execute(
+                status ->
+                        jdbc.sql("SELECT * FROM " + schema + ".shard_moves ORDER BY shard_id, started_at")
+                                .query((rs, rowNum) -> mapShardMove(rs))
+                                .list());
+    }
+
+    @Override
+    public ShardMove getShardMove(UUID moveId) {
+        return tx.execute(
+                status ->
+                        jdbc.sql(
+                                        "SELECT * FROM "
+                                                + schema
+                                                + ".shard_moves WHERE move_id = :moveId")
+                                .param("moveId", moveId)
+                                .query((rs, rowNum) -> mapShardMove(rs))
+                                .optional()
+                                .orElse(null));
+    }
+
+    @Override
+    public ShardPlacement flipShardPlacement(
+            int shardId, String groupId, long version, Instant updatedAt) {
+        return tx.execute(
+                status -> {
+                    int updated =
+                            jdbc.sql(
+                                            "UPDATE "
+                                                    + schema
+                                                    + ".shard_placement SET group_id = :groupId,"
+                                                    + " status = 'ACTIVE', version = :version,"
+                                                    + " updated_at = :updatedAt"
+                                                    + " WHERE shard_id = :shardId")
+                                    .param("groupId", groupId)
+                                    .param("version", version)
+                                    .param("updatedAt", ts(updatedAt))
+                                    .param("shardId", shardId)
+                                    .update();
+                    if (updated == 0) {
+                        throw new StoreException.NotFound(
+                                "No shard placement row for shard " + shardId);
+                    }
+                    return jdbc.sql(
+                                    "SELECT * FROM "
+                                            + schema
+                                            + ".shard_placement WHERE shard_id = :shardId")
+                            .param("shardId", shardId)
+                            .query((rs, rowNum) -> mapShardPlacement(rs))
+                            .single();
+                });
+    }
+
+    @Override
+    public boolean updateShardMove(
+            UUID moveId,
+            ShardMove.State expectedState,
+            ShardMove.State newState,
+            Instant updatedAt,
+            Instant finishedAt,
+            String error,
+            int attempt) {
+        return tx.execute(
+                status ->
+                        jdbc.sql(
+                                        "UPDATE "
+                                                + schema
+                                                + ".shard_moves SET state = :newState,"
+                                                + " updated_at = :updatedAt, finished_at = :finishedAt,"
+                                                + " error = :error, attempt = :attempt"
+                                                + " WHERE move_id = :moveId AND state = :expectedState")
+                                .param("newState", newState.name())
+                                .param("updatedAt", ts(updatedAt))
+                                .param("finishedAt", ts(finishedAt))
+                                .param("error", error)
+                                .param("attempt", attempt)
+                                .param("moveId", moveId)
+                                .param("expectedState", expectedState.name())
+                                .update()
+                                > 0);
+    }
+
+    @Override
+    public ShardMove startShardMove(UUID moveId, Instant now) {
+        return tx.execute(
+                status -> {
+                    jdbc.sql(
+                                    "UPDATE "
+                                            + schema
+                                            + ".shard_moves SET state = 'FENCING',"
+                                            + " updated_at = :now, error = NULL"
+                                            + " WHERE move_id = :moveId AND state = 'PLANNED'")
+                            .param("now", ts(now))
+                            .param("moveId", moveId)
+                            .update();
+                    return jdbc.sql(
+                                    "SELECT * FROM "
+                                            + schema
+                                            + ".shard_moves WHERE move_id = :moveId")
+                            .param("moveId", moveId)
+                            .query((rs, rowNum) -> mapShardMove(rs))
+                            .single();
+                });
+    }
+
+    @Override
+    public ShardMove retryShardMove(UUID moveId, Instant now) {
+        return tx.execute(
+                status -> {
+                    jdbc.sql(
+                                    "UPDATE "
+                                            + schema
+                                            + ".shard_moves SET state = 'FENCING', error = NULL,"
+                                            + " updated_at = :now, finished_at = NULL,"
+                                            + " attempt = attempt + 1"
+                                            + " WHERE move_id = :moveId AND state = 'FAILED'")
+                            .param("now", ts(now))
+                            .param("moveId", moveId)
+                            .update();
+                    return jdbc.sql(
+                                    "SELECT * FROM "
+                                            + schema
+                                            + ".shard_moves WHERE move_id = :moveId")
+                            .param("moveId", moveId)
+                            .query((rs, rowNum) -> mapShardMove(rs))
+                            .single();
+                });
     }
 
     @Override
@@ -1256,6 +1515,20 @@ public final class PostgresMetadataStore implements MetadataStore {
                 ShardPlacement.Status.valueOf(rs.getString("status")),
                 rs.getLong("version"),
                 instant(rs, "updated_at"));
+    }
+
+    private static ShardMove mapShardMove(ResultSet rs) throws SQLException {
+        return new ShardMove(
+                uuid(rs, "move_id"),
+                rs.getInt("shard_id"),
+                rs.getString("from_group"),
+                rs.getString("to_group"),
+                ShardMove.State.valueOf(rs.getString("state")),
+                instant(rs, "started_at"),
+                instant(rs, "finished_at"),
+                instant(rs, "updated_at"),
+                rs.getInt("attempt"),
+                rs.getString("error"));
     }
 
     private Namespace findById(UUID namespaceId) {

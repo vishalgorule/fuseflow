@@ -193,6 +193,38 @@ public final class MatchingEngine implements MatchingStub {
             Duration alertWindow,
             long maxReadyBacklogPerPartition,
             int defaultPartitionCount) {
+        this(
+                taskStore,
+                metadataStore,
+                clock,
+                nodeId,
+                nodeAddress,
+                partitionLeaseTtl,
+                pollInterval,
+                workflowDeliveryLease,
+                activityDeliveryLease,
+                pollerActiveWindow,
+                alertWindow,
+                maxReadyBacklogPerPartition,
+                defaultPartitionCount,
+                0);
+    }
+
+    public MatchingEngine(
+            TaskStore taskStore,
+            MetadataStore metadataStore,
+            Clock clock,
+            String nodeId,
+            String nodeAddress,
+            Duration partitionLeaseTtl,
+            Duration pollInterval,
+            Duration workflowDeliveryLease,
+            Duration activityDeliveryLease,
+            Duration pollerActiveWindow,
+            Duration alertWindow,
+            long maxReadyBacklogPerPartition,
+            int defaultPartitionCount,
+            int maxPartitionsPerNode) {
         if (defaultPartitionCount < 1 || defaultPartitionCount > 64) {
             throw new IllegalArgumentException("defaultPartitionCount must be in range 1..64");
         }
@@ -213,7 +245,9 @@ public final class MatchingEngine implements MatchingStub {
                 activityDeliveryLease == null
                         ? Duration.ofSeconds(305)
                         : activityDeliveryLease;
-        this.ownership = new PartitionOwnership(taskStore, nodeId, this.partitionLeaseTtl);
+        this.ownership =
+                new PartitionOwnership(
+                        taskStore, nodeId, this.partitionLeaseTtl, maxPartitionsPerNode);
         this.pollers = new PollerRegistry(pollerActiveWindow);
         this.rateLimiter = new RateLimiter();
         this.metrics = new MatchingMetrics();
@@ -690,6 +724,18 @@ public final class MatchingEngine implements MatchingStub {
         ownership.renewAll();
     }
 
+    /**
+     * Scans partition ownership rows and claims free or expired partitions within capacity.
+     */
+    public int claimExpiredPartitions(int maxClaims) {
+        return ownership.claimExpired(
+                taskStore.listAllPartitions(), clock.instant(), maxClaims);
+    }
+
+    int ownedPartitionCount() {
+        return ownership.owned().size();
+    }
+
     void tick(Instant now) {
         ownership.expireAll(now);
         monitor.checkAll(now);
@@ -782,7 +828,7 @@ public final class MatchingEngine implements MatchingStub {
     private Long tryOwned(UUID namespaceId, String queueName, String partitionKey) {
         try {
             return ownership.ensureOwned(namespaceId, queueName, partitionKey);
-        } catch (StoreException.Conflict e) {
+        } catch (StoreException.Conflict | StoreException.ResourceExhausted e) {
             return null;
         }
     }

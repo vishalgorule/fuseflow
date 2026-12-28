@@ -7,6 +7,7 @@ import io.fuseflow.persistence.spi.model.RequestIdRecord;
 import io.fuseflow.persistence.spi.model.SearchAttribute;
 import io.fuseflow.persistence.spi.model.ServiceNode;
 import io.fuseflow.persistence.spi.model.ShardGroup;
+import io.fuseflow.persistence.spi.model.ShardMove;
 import io.fuseflow.persistence.spi.model.ShardPlacement;
 import io.fuseflow.persistence.spi.model.TaskQueueMetadata;
 
@@ -56,6 +57,55 @@ final class StubMetadataStore implements MetadataStore {
     @Override
     public ShardPlacement getShardPlacement(int shardId) {
         return placements.get(shardId);
+    }
+
+    @Override
+    public ClusterMetadata addShardGroup(ShardGroup group, long expectedRingVersion) {
+        throw new UnsupportedOperationException();
+    }
+
+    @Override
+    public ClusterMetadata applyShardPlan(
+            long ringVersion, List<ShardPlacement> placements, List<ShardMove> moves) {
+        throw new UnsupportedOperationException();
+    }
+
+    @Override
+    public List<ShardMove> listShardMoves() {
+        return List.of();
+    }
+
+    @Override
+    public ShardMove getShardMove(UUID moveId) {
+        return null;
+    }
+
+    @Override
+    public ShardPlacement flipShardPlacement(
+            int shardId, String groupId, long version, Instant updatedAt) {
+        throw new UnsupportedOperationException();
+    }
+
+    @Override
+    public boolean updateShardMove(
+            UUID moveId,
+            ShardMove.State expectedState,
+            ShardMove.State newState,
+            Instant updatedAt,
+            Instant finishedAt,
+            String error,
+            int attempt) {
+        throw new UnsupportedOperationException();
+    }
+
+    @Override
+    public ShardMove startShardMove(UUID moveId, Instant now) {
+        throw new UnsupportedOperationException();
+    }
+
+    @Override
+    public ShardMove retryShardMove(UUID moveId, Instant now) {
+        throw new UnsupportedOperationException();
     }
 
     @Override

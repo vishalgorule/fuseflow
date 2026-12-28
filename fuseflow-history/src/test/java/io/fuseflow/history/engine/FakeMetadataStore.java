@@ -11,6 +11,7 @@ import io.fuseflow.persistence.spi.model.ScheduleRun;
 import io.fuseflow.persistence.spi.model.SearchAttribute;
 import io.fuseflow.persistence.spi.model.ServiceNode;
 import io.fuseflow.persistence.spi.model.ShardGroup;
+import io.fuseflow.persistence.spi.model.ShardMove;
 import io.fuseflow.persistence.spi.model.ShardPlacement;
 import io.fuseflow.persistence.spi.model.TaskQueueMetadata;
 
@@ -163,6 +164,55 @@ final class FakeMetadataStore implements MetadataStore {
     @Override
     public ShardPlacement getShardPlacement(int shardId) {
         return null;
+    }
+
+    @Override
+    public ClusterMetadata addShardGroup(ShardGroup group, long expectedRingVersion) {
+        throw new UnsupportedOperationException();
+    }
+
+    @Override
+    public ClusterMetadata applyShardPlan(
+            long ringVersion, List<ShardPlacement> placements, List<ShardMove> moves) {
+        throw new UnsupportedOperationException();
+    }
+
+    @Override
+    public List<ShardMove> listShardMoves() {
+        return List.of();
+    }
+
+    @Override
+    public ShardMove getShardMove(java.util.UUID moveId) {
+        return null;
+    }
+
+    @Override
+    public ShardPlacement flipShardPlacement(
+            int shardId, String groupId, long version, java.time.Instant updatedAt) {
+        throw new UnsupportedOperationException();
+    }
+
+    @Override
+    public boolean updateShardMove(
+            java.util.UUID moveId,
+            ShardMove.State expectedState,
+            ShardMove.State newState,
+            java.time.Instant updatedAt,
+            java.time.Instant finishedAt,
+            String error,
+            int attempt) {
+        throw new UnsupportedOperationException();
+    }
+
+    @Override
+    public ShardMove startShardMove(java.util.UUID moveId, java.time.Instant now) {
+        throw new UnsupportedOperationException();
+    }
+
+    @Override
+    public ShardMove retryShardMove(java.util.UUID moveId, java.time.Instant now) {
+        throw new UnsupportedOperationException();
     }
 
     @Override

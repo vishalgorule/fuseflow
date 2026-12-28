@@ -7,7 +7,8 @@ option java_package = "io.fuseflow.api.v1";
 
 import "google/protobuf/timestamp.proto";
 
-// Cluster operator calls. M2 covers the namespace operations.
+// Cluster operator calls: namespaces, search attributes, versioning, auth keys, and M7 cluster
+// topology and shard move operations.
 service OperatorService {
   rpc RegisterNamespace(RegisterNamespaceRequest) returns (RegisterNamespaceResponse);
   rpc DescribeNamespace(DescribeNamespaceRequest) returns (DescribeNamespaceResponse);
@@ -22,6 +23,9 @@ service OperatorService {
   rpc UpdateWorkerVersioningRules(UpdateWorkerVersioningRulesRequest) returns (UpdateWorkerVersioningRulesResponse);
   rpc UpdateTaskQueueRateLimit(UpdateTaskQueueRateLimitRequest) returns (UpdateTaskQueueRateLimitResponse);
   rpc DescribeCluster(DescribeClusterRequest) returns (DescribeClusterResponse);
+  rpc AddShardGroup(AddShardGroupRequest) returns (AddShardGroupResponse);
+  rpc PlanRebalance(PlanRebalanceRequest) returns (PlanRebalanceResponse);
+  rpc StartMove(StartMoveRequest) returns (StartMoveResponse);
   rpc CreateApiKey(CreateApiKeyRequest) returns (CreateApiKeyResponse);
   rpc RevokeApiKey(RevokeApiKeyRequest) returns (RevokeApiKeyResponse);
 }
@@ -69,6 +73,63 @@ message DescribeClusterResponse {
   int32 shard_count = 1;
   repeated ServiceNodeInfo nodes = 2;
   string store_backend = 3;
+  int64 ring_version = 4;
+  repeated ShardGroupInfo shard_groups = 5;
+  repeated ShardMoveInfo shard_moves = 6;
+  string preset = 7;
+}
+
+message ShardGroupInfo {
+  string group_id = 1;
+  string endpoint = 2;
+  int32 weight = 3;
+  string status = 4;
+  google.protobuf.Timestamp added_at = 5;
+  int32 shard_count = 6;
+}
+
+message ShardMoveInfo {
+  string move_id = 1;
+  int32 shard_id = 2;
+  string from_group = 3;
+  string to_group = 4;
+  string state = 5;
+  google.protobuf.Timestamp started_at = 6;
+  google.protobuf.Timestamp finished_at = 7;
+  int32 attempt = 8;
+  string error = 9;
+}
+
+message AddShardGroupRequest {
+  string group_id = 1;
+  string endpoint = 2;
+  optional int32 weight = 3;
+}
+
+message AddShardGroupResponse {
+  ShardGroupInfo shard_group = 1;
+  int64 ring_version = 2;
+  repeated ShardGroupInfo shard_groups = 3;
+}
+
+message PlanRebalanceRequest {
+}
+
+message PlanRebalanceResponse {
+  int64 ring_version = 1;
+  int32 shard_count = 2;
+  int32 moved_shards = 3;
+  repeated ShardMoveInfo shard_moves = 4;
+}
+
+message StartMoveRequest {
+  optional int32 shard_id = 1;
+  int32 max_shards = 2;
+  bool retry_failed = 3;
+}
+
+message StartMoveResponse {
+  repeated ShardMoveInfo shard_moves = 1;
 }
 
 message CreateApiKeyRequest {

@@ -9,6 +9,8 @@ import io.fuseflow.api.client.MatchingClient;
 import io.fuseflow.persistence.migration.PersistenceMigrations;
 import io.fuseflow.persistence.postgres.PostgresMetadataStore;
 import io.fuseflow.persistence.routing.ClusterBootstrap;
+import io.fuseflow.persistence.routing.ClusterPreset;
+import io.fuseflow.persistence.routing.ExecutionGroupEndpoints;
 import io.fuseflow.persistence.spi.MetadataStore;
 import io.fuseflow.persistence.spi.ShardMap;
 import io.fuseflow.persistence.spi.ShardRing;
@@ -42,8 +44,11 @@ public class ApiConfiguration {
     }
 
     @Bean
-    public ShardMap shardMap(@Value("${fuseflow.shard-count:4096}") int shardCount) {
-        return new ShardMap(shardCount);
+    public ShardMap shardMap(
+            @Value("${fuseflow.shard-count:4096}") int shardCount,
+            @Value("${fuseflow.cluster.preset:}") String preset) {
+        ClusterPreset parsed = ClusterPreset.parse(preset);
+        return new ShardMap(parsed == null ? shardCount : parsed.shardCount());
     }
 
     @Bean
@@ -67,25 +72,52 @@ public class ApiConfiguration {
             @Value("${fuseflow.migrate-on-start:false}") boolean migrateOnStart,
             @Value("${fuseflow.bootstrap-topology-on-start:true}") boolean bootstrapTopologyOnStart,
             @Value("${fuseflow.execution.group-id:exec-1}") String groupId,
+            @Value("${fuseflow.execution.groups:}") String groupEndpoints,
+            @Value("${fuseflow.cluster.preset:}") String preset,
             @Value("${spring.datasource.url:local}") String endpoint,
             Clock clock) {
         if (migrateOnStart) {
             PersistenceMigrations.migrateAndVerify(dataSource);
         }
         PostgresMetadataStore metadataStore = new PostgresMetadataStore(dataSource);
-        if (migrateOnStart || bootstrapTopologyOnStart) {
+        if (bootstrapTopologyOnStart) {
             Instant now = clock.instant();
-            ClusterBootstrap.ensureInitialized(
-                    metadataStore,
-                    shardMap.shardCount(),
-                    List.of(
+            ClusterPreset parsedPreset = ClusterPreset.parse(preset);
+            List<ShardGroup> groups = new java.util.ArrayList<>();
+            if (groupEndpoints == null || groupEndpoints.isBlank()) {
+                if (parsedPreset != null) {
+                    for (String id : parsedPreset.defaultGroupIds()) {
+                        groups.add(
+                                new ShardGroup(
+                                        id,
+                                        endpoint,
+                                        ShardRing.DEFAULT_WEIGHT,
+                                        ShardGroup.Status.ACTIVE,
+                                        now));
+                    }
+                } else {
+                    groups.add(
                             new ShardGroup(
                                     groupId,
                                     endpoint,
                                     ShardRing.DEFAULT_WEIGHT,
                                     ShardGroup.Status.ACTIVE,
-                                    now)),
-                    now);
+                                    now));
+                }
+            } else {
+                for (ExecutionGroupEndpoints.GroupEndpoint group :
+                        ExecutionGroupEndpoints.parse(groupEndpoints, groupId, endpoint)) {
+                    groups.add(
+                            new ShardGroup(
+                                    group.groupId(),
+                                    group.jdbcUrl(),
+                                    ShardRing.DEFAULT_WEIGHT,
+                                    ShardGroup.Status.ACTIVE,
+                                    now));
+                }
+            }
+            ClusterBootstrap.ensureInitialized(
+                    metadataStore, shardMap.shardCount(), groups, now);
         }
         return metadataStore;
     }

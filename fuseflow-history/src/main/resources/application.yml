@@ -13,8 +13,11 @@ spring:
 
 fuseflow:
   shard-count: ${FUSEFLOW_SHARD_COUNT:4096}
+  cluster:
+    preset: ${FUSEFLOW_CLUSTER_PRESET:}
   execution:
     group-id: ${FUSEFLOW_EXECUTION_GROUP_ID:exec-1}
+    groups: ${FUSEFLOW_EXECUTION_GROUP_ENDPOINTS:${FUSEFLOW_EXECUTION_JDBC_URLS:}}
   migrate-on-start: ${FUSEFLOW_MIGRATE_ON_START:false}
   history:
     node-id: ${FUSEFLOW_HISTORY_NODE_ID:history-1}
@@ -24,6 +27,12 @@ fuseflow:
     archive-alert-window: ${FUSEFLOW_HISTORY_ARCHIVE_ALERT_WINDOW:5m}
     tick-interval: ${FUSEFLOW_HISTORY_TICK_INTERVAL:100ms}
     renew-interval: ${FUSEFLOW_HISTORY_RENEW_INTERVAL:5s}
+    claim-interval: ${FUSEFLOW_HISTORY_CLAIM_INTERVAL:2s}
+    max-shards-per-node: ${FUSEFLOW_HISTORY_MAX_SHARDS_PER_NODE:0}
+    shard-move:
+      interval: ${FUSEFLOW_SHARD_MOVE_INTERVAL:250ms}
+      safety-window: ${FUSEFLOW_SHARD_MOVE_SAFETY_WINDOW:30s}
+      wave-size: ${FUSEFLOW_SHARD_MOVE_WAVE_SIZE:8}
   matching:
     endpoint: ${FUSEFLOW_MATCHING_ENDPOINT:localhost:9092}
     inprocess-name: ${FUSEFLOW_MATCHING_INPROCESS_NAME:}

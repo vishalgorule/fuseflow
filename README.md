@@ -5,8 +5,10 @@ Distributed workflow orchestration platform. The architecture plan is in
 
 M1 (storage SPI and Postgres reference backend), M2 (API service, history core, and
 workflow tasks), M3 (matching service, real workers, retries, sticky execution),
-M4 (full workflow features), and M5 (schedules, internal worker, retention, archival,
-and rebalancing) are complete. `fuseflow-matching` owns task queue partitions, leases,
+M4 (full workflow features), M5 (schedules, internal worker, retention, archival,
+and rebalancing), M6 (worker versioning, operations API, and auth), and M7 (multi-group
+shard routing, online shard moves, capacity limits, and cluster presets) are complete.
+`fuseflow-matching` owns task queue partitions, leases,
 durable backlog, long poll, dispatch leases, rate limits, backlog caps, and no-poller
 alerts. `fuseflow-history` runs workflow and activity lifecycles, server-side retries,
 timeouts, heartbeats, sticky fallback, signals, updates, child workflows, timers,

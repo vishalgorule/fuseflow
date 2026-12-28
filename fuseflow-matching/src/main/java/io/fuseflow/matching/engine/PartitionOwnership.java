@@ -25,14 +25,20 @@ final class PartitionOwnership {
     private final TaskStore taskStore;
     private final String ownerId;
     private final Duration leaseTtl;
+    private final int maxPartitions;
     private final Map<Key, Long> owned = new ConcurrentHashMap<>();
     private final Map<Key, Long> lastUsed = new ConcurrentHashMap<>();
     private final Map<Key, Long> lastExpire = new ConcurrentHashMap<>();
 
     PartitionOwnership(TaskStore taskStore, String ownerId, Duration leaseTtl) {
+        this(taskStore, ownerId, leaseTtl, 0);
+    }
+
+    PartitionOwnership(TaskStore taskStore, String ownerId, Duration leaseTtl, int maxPartitions) {
         this.taskStore = taskStore;
         this.ownerId = ownerId;
         this.leaseTtl = leaseTtl;
+        this.maxPartitions = maxPartitions;
     }
 
     long ensureOwned(UUID namespaceId, String queueName, String partitionKey) {
@@ -41,6 +47,13 @@ final class PartitionOwnership {
         if (existing != null) {
             lastUsed.put(key, System.nanoTime());
             return existing;
+        }
+        if (maxPartitions > 0 && owned.size() >= maxPartitions) {
+            throw new StoreException.ResourceExhausted(
+                    "Matching node partition capacity reached: "
+                            + owned.size()
+                            + "/"
+                            + maxPartitions);
         }
         Partition claimed =
                 taskStore.claimPartition(
@@ -159,6 +172,60 @@ final class PartitionOwnership {
         owned.clear();
         lastUsed.clear();
         lastExpire.clear();
+    }
+
+    /**
+     * Claims expired or free partitions up to the per-pass limit and the node capacity.
+     */
+    int claimExpired(java.util.List<Partition> partitions, java.time.Instant now, int maxClaims) {
+        if (partitions == null || partitions.isEmpty() || maxClaims < 1) {
+            return 0;
+        }
+        int claimed = 0;
+        for (Partition partition : partitions) {
+            if (claimed >= maxClaims) {
+                break;
+            }
+            Key key =
+                    new Key(
+                            partition.namespaceId(),
+                            partition.queueName(),
+                            partition.partitionKey());
+            if (owned.containsKey(key)) {
+                continue;
+            }
+            boolean free = partition.ownerId() == null;
+            boolean expired =
+                    partition.leaseExpiresAt() != null
+                            && !partition.leaseExpiresAt().isAfter(now);
+            if (!free && !expired) {
+                continue;
+            }
+            if (maxPartitions > 0 && owned.size() >= maxPartitions) {
+                break;
+            }
+            try {
+                Partition claimedPartition =
+                        taskStore.claimPartition(
+                                partition.namespaceId(),
+                                partition.queueName(),
+                                partition.partitionKey(),
+                                ownerId,
+                                leaseTtl);
+                if (claimedPartition != null) {
+                    owned.put(key, claimedPartition.rangeId());
+                    lastUsed.put(key, System.nanoTime());
+                    claimed++;
+                }
+            } catch (RuntimeException ignored) {
+                // Another node claimed it first; try the next partition.
+            }
+        }
+        return claimed;
+    }
+
+    int capacity() {
+        return maxPartitions;
     }
 
     Map<Key, Long> owned() {

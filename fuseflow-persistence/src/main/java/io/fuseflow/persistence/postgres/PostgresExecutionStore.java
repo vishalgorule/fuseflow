@@ -14,8 +14,11 @@ import io.fuseflow.persistence.spi.model.ExecutionSnapshot;
 import io.fuseflow.persistence.spi.model.ExecutionUpdateRequest;
 import io.fuseflow.persistence.spi.model.ExecutionUpdateResult;
 import io.fuseflow.persistence.spi.model.ExistingRunTermination;
+import io.fuseflow.persistence.spi.model.RequestIdRecord;
 import io.fuseflow.contracts.model.HistoryEvent;
+import io.fuseflow.persistence.spi.model.ShardChecksum;
 import io.fuseflow.persistence.spi.model.ShardLease;
+import io.fuseflow.persistence.spi.model.ShardSnapshot;
 import io.fuseflow.persistence.spi.model.ShardState;
 import io.fuseflow.persistence.spi.model.ShardTask;
 import io.fuseflow.persistence.spi.model.ShardTask.ShardTaskKind;
@@ -764,6 +767,416 @@ public final class PostgresExecutionStore implements ExecutionStore {
                     }
                     return deletedEvents;
                 });
+    }
+
+    @Override
+    public ShardSnapshot exportShard(int shardId) {
+        return tx.execute(
+                status -> {
+                    ShardState shardState =
+                            jdbc.sql(
+                                            "SELECT * FROM "
+                                                    + schema
+                                                    + ".shard_states WHERE shard_id = :shardId")
+                                    .param("shardId", shardId)
+                                    .query((rs, rowNum) -> mapShardState(rs))
+                                    .optional()
+                                    .orElse(null);
+                    List<CurrentExecution> currents =
+                            jdbc.sql(
+                                            "SELECT * FROM "
+                                                    + schema
+                                                    + ".current_executions WHERE shard_id = :shardId"
+                                                    + " ORDER BY namespace_id, workflow_id")
+                                    .param("shardId", shardId)
+                                    .query(
+                                            (rs, rowNum) ->
+                                                    new CurrentExecution(
+                                                            rs.getInt("shard_id"),
+                                                            uuid(rs, "namespace_id"),
+                                                            rs.getString("workflow_id"),
+                                                            uuid(rs, "run_id"),
+                                                            WorkflowStatus.valueOf(
+                                                                    rs.getString("status")),
+                                                            rs.getLong("db_record_version"),
+                                                            instant(rs, "updated_at")))
+                                    .list();
+                    List<ExecutionRecord> executions =
+                            jdbc.sql(
+                                            "SELECT * FROM "
+                                                    + schema
+                                                    + ".executions WHERE shard_id = :shardId"
+                                                    + " ORDER BY namespace_id, workflow_id, run_id")
+                                    .param("shardId", shardId)
+                                    .query((rs, rowNum) -> mapExecution(rs))
+                                    .list();
+                    List<ShardSnapshot.HistoryRow> events =
+                            jdbc.sql(
+                                            "SELECT namespace_id, workflow_id, run_id, event_id,"
+                                                    + " event_time, event_type, data FROM "
+                                                    + schema
+                                                    + ".history_events WHERE shard_id = :shardId"
+                                                    + " ORDER BY namespace_id, workflow_id, run_id,"
+                                                    + " event_id")
+                                    .param("shardId", shardId)
+                                    .query(
+                                            (rs, rowNum) ->
+                                                    new ShardSnapshot.HistoryRow(
+                                                            uuid(rs, "namespace_id"),
+                                                            rs.getString("workflow_id"),
+                                                            uuid(rs, "run_id"),
+                                                            new HistoryEvent(
+                                                                    rs.getLong("event_id"),
+                                                                    instant(rs, "event_time"),
+                                                                    rs.getString("event_type"),
+                                                                    rs.getString("data"))))
+                                    .list();
+                    List<ShardSnapshot.SnapshotRow> snapshots =
+                            jdbc.sql(
+                                            "SELECT namespace_id, workflow_id, run_id, snapshot_event_id,"
+                                                    + " state, created_at FROM "
+                                                    + schema
+                                                    + ".execution_snapshots WHERE shard_id = :shardId"
+                                                    + " ORDER BY namespace_id, workflow_id, run_id,"
+                                                    + " snapshot_event_id")
+                                    .param("shardId", shardId)
+                                    .query(
+                                            (rs, rowNum) ->
+                                                    new ShardSnapshot.SnapshotRow(
+                                                            uuid(rs, "namespace_id"),
+                                                            rs.getString("workflow_id"),
+                                                            uuid(rs, "run_id"),
+                                                            new ExecutionSnapshot(
+                                                                    rs.getLong("snapshot_event_id"),
+                                                                    rs.getString("state"),
+                                                                    instant(rs, "created_at"))))
+                                    .list();
+                    List<ShardTask> tasks =
+                            jdbc.sql(
+                                            "SELECT * FROM "
+                                                    + schema
+                                                    + ".shard_tasks WHERE shard_id = :shardId"
+                                                    + " ORDER BY task_id")
+                                    .param("shardId", shardId)
+                                    .query((rs, rowNum) -> mapShardTask(rs))
+                                    .list();
+                    List<RequestIdRecord> requestIds =
+                            jdbc.sql(
+                                            "SELECT r.* FROM "
+                                                    + metadataSchema
+                                                    + ".request_id_records r WHERE EXISTS (SELECT 1 FROM "
+                                                    + schema
+                                                    + ".executions e WHERE e.shard_id = :shardId"
+                                                    + " AND e.namespace_id = r.namespace_id"
+                                                    + " AND e.workflow_id = r.workflow_id)"
+                                                    + " ORDER BY r.namespace_id, r.workflow_id,"
+                                                    + " r.request_id")
+                                    .param("shardId", shardId)
+                                    .query(
+                                            (rs, rowNum) ->
+                                                    new RequestIdRecord(
+                                                            uuid(rs, "namespace_id"),
+                                                            rs.getString("workflow_id"),
+                                                            rs.getString("request_id"),
+                                                            uuid(rs, "run_id"),
+                                                            instant(rs, "created_at")))
+                                    .list();
+                    return new ShardSnapshot(
+                            shardId,
+                            shardState,
+                            currents,
+                            executions,
+                            events,
+                            snapshots,
+                            requestIds,
+                            tasks);
+                });
+    }
+
+    @Override
+    public void importShard(ShardSnapshot snapshot) {
+        if (snapshot == null) {
+            throw new StoreException.InvalidArgument("Shard snapshot is required");
+        }
+        int shardId = snapshot.shardId();
+        tx.execute(
+                status -> {
+                    deleteShardRows(shardId);
+                    if (snapshot.shardState() != null) {
+                        ShardState state = snapshot.shardState();
+                        jdbc.sql(
+                                        "INSERT INTO "
+                                                + schema
+                                                + ".shard_states (shard_id, range_id, owner_id,"
+                                                + " lease_expires_at, updated_at) VALUES"
+                                                + " (:shardId, :rangeId, :ownerId, :leaseExpiresAt,"
+                                                + " :updatedAt)")
+                                .param("shardId", shardId)
+                                .param("rangeId", state.rangeId())
+                                .param("ownerId", state.ownerId())
+                                .param("leaseExpiresAt", ts(state.leaseExpiresAt()))
+                                .param("updatedAt", ts(state.updatedAt()))
+                                .update();
+                    }
+                    for (CurrentExecution row : snapshot.currentExecutions()) {
+                        jdbc.sql(
+                                        "INSERT INTO "
+                                                + schema
+                                                + ".current_executions (shard_id, namespace_id,"
+                                                + " workflow_id, run_id, status, db_record_version,"
+                                                + " updated_at) VALUES (:shardId, :namespaceId,"
+                                                + " :workflowId, :runId, :status, :recordVersion,"
+                                                + " :updatedAt)")
+                                .param("shardId", shardId)
+                                .param("namespaceId", row.namespaceId())
+                                .param("workflowId", row.workflowId())
+                                .param("runId", row.runId())
+                                .param("status", row.status().name())
+                                .param("recordVersion", row.dbRecordVersion())
+                                .param("updatedAt", ts(row.updatedAt()))
+                                .update();
+                    }
+                    for (ExecutionRecord row : snapshot.executions()) {
+                        jdbc.sql(
+                                        "INSERT INTO "
+                                                + schema
+                                                + ".executions (shard_id, namespace_id,"
+                                                + " workflow_id, run_id, workflow_type, task_queue,"
+                                                + " status, start_time, close_time, execution_time,"
+                                                + " next_event_id, db_record_version, memo,"
+                                                + " search_attributes, build_id, parent_workflow_id,"
+                                                + " root_workflow_id, request_id, retention_days) VALUES"
+                                                + " (:shardId, :namespaceId, :workflowId, :runId,"
+                                                + " :workflowType, :taskQueue, :status, :startTime,"
+                                                + " :closeTime, :executionTime, :nextEventId,"
+                                                + " :recordVersion, CAST(:memo AS jsonb),"
+                                                + " CAST(:searchAttributes AS jsonb), :buildId,"
+                                                + " :parentWorkflowId, :rootWorkflowId, :requestId,"
+                                                + " :retentionDays)")
+                                .param("shardId", shardId)
+                                .param("namespaceId", row.namespaceId())
+                                .param("workflowId", row.workflowId())
+                                .param("runId", row.runId())
+                                .param("workflowType", row.workflowType())
+                                .param("taskQueue", row.taskQueue())
+                                .param("status", row.status().name())
+                                .param("startTime", ts(row.startTime()))
+                                .param("closeTime", ts(row.closeTime()))
+                                .param("executionTime", ts(row.executionTime()))
+                                .param("nextEventId", row.nextEventId())
+                                .param("recordVersion", row.dbRecordVersion())
+                                .param("memo", row.memoJson(), Types.VARCHAR)
+                                .param("searchAttributes", row.searchAttributesJson(), Types.VARCHAR)
+                                .param("buildId", row.buildId())
+                                .param("parentWorkflowId", row.parentWorkflowId())
+                                .param("rootWorkflowId", row.rootWorkflowId())
+                                .param("requestId", row.requestId())
+                                .param("retentionDays", row.retentionDays(), Types.INTEGER)
+                                .update();
+                    }
+                    for (ShardSnapshot.HistoryRow row : snapshot.historyEvents()) {
+                        HistoryEvent event = row.event();
+                        jdbc.sql(
+                                        "INSERT INTO "
+                                                + schema
+                                                + ".history_events (shard_id, namespace_id,"
+                                                + " workflow_id, run_id, event_id, event_time,"
+                                                + " event_type, data) VALUES (:shardId,"
+                                                + " :namespaceId, :workflowId, :runId, :eventId,"
+                                                + " :eventTime, :eventType, CAST(:data AS jsonb))")
+                                .param("shardId", shardId)
+                                .param("namespaceId", row.namespaceId())
+                                .param("workflowId", row.workflowId())
+                                .param("runId", row.runId())
+                                .param("eventId", event.eventId())
+                                .param("eventTime", ts(event.eventTime()))
+                                .param("eventType", event.eventType())
+                                .param("data", event.dataJson(), Types.VARCHAR)
+                                .update();
+                    }
+                    for (ShardSnapshot.SnapshotRow row : snapshot.snapshots()) {
+                        ExecutionSnapshot item = row.snapshot();
+                        jdbc.sql(
+                                        "INSERT INTO "
+                                                + schema
+                                                + ".execution_snapshots (shard_id,"
+                                                + " namespace_id, workflow_id, run_id,"
+                                                + " snapshot_event_id, state, created_at) VALUES"
+                                                + " (:shardId, :namespaceId, :workflowId, :runId,"
+                                                + " :snapshotEventId, CAST(:state AS jsonb), :createdAt)")
+                                .param("shardId", shardId)
+                                .param("namespaceId", row.namespaceId())
+                                .param("workflowId", row.workflowId())
+                                .param("runId", row.runId())
+                                .param("snapshotEventId", item.snapshotEventId())
+                                .param("state", item.stateJson())
+                                .param(
+                                        "createdAt",
+                                        ts(item.createdAt() == null ? Instant.now() : item.createdAt()))
+                                .update();
+                    }
+                    for (RequestIdRecord row : snapshot.requestIds()) {
+                        jdbc.sql(
+                                        "INSERT INTO "
+                                                + metadataSchema
+                                                + ".request_id_records (namespace_id, workflow_id,"
+                                                + " request_id, run_id, created_at) VALUES"
+                                                + " (:namespaceId, :workflowId, :requestId, :runId,"
+                                                + " :createdAt) ON CONFLICT (namespace_id, workflow_id,"
+                                                + " request_id) DO NOTHING")
+                                .param("namespaceId", row.namespaceId())
+                                .param("workflowId", row.workflowId())
+                                .param("requestId", row.requestId())
+                                .param("runId", row.runId())
+                                .param("createdAt", ts(row.createdAt()))
+                                .update();
+                    }
+                    for (ShardTask task : snapshot.shardTasks()) {
+                        jdbc.sql(
+                                        "INSERT INTO "
+                                                + schema
+                                                + ".shard_tasks (shard_id, task_id, task_kind,"
+                                                + " task_type, namespace_id, workflow_id, run_id,"
+                                                + " visibility_time, payload, state, attempt,"
+                                                + " created_at, dedupe_key) VALUES (:shardId,"
+                                                + " :taskId, :taskKind, :taskType, :namespaceId,"
+                                                + " :workflowId, :runId, :visibilityTime,"
+                                                + " CAST(:payload AS jsonb), :state, :attempt,"
+                                                + " :createdAt, :dedupeKey)")
+                                .param("shardId", shardId)
+                                .param("taskId", task.taskId())
+                                .param("taskKind", task.kind().name())
+                                .param("taskType", task.type())
+                                .param("namespaceId", task.namespaceId())
+                                .param("workflowId", task.workflowId())
+                                .param("runId", task.runId())
+                                .param("visibilityTime", ts(task.visibilityTime()))
+                                .param("payload", task.payloadJson(), Types.VARCHAR)
+                                .param(
+                                        "state",
+                                        task.state() == null
+                                                ? ShardTaskState.READY.name()
+                                                : task.state().name())
+                                .param("attempt", task.attempt())
+                                .param("createdAt", ts(task.createdAt()))
+                                .param("dedupeKey", task.dedupeKey())
+                                .update();
+                    }
+                    if (!snapshot.shardTasks().isEmpty()) {
+                        jdbc.sql(
+                                        "SELECT setval(pg_get_serial_sequence('"
+                                                + schema
+                                                + ".shard_tasks', 'task_id'),"
+                                                + " COALESCE((SELECT MAX(task_id) FROM "
+                                                + schema
+                                                + ".shard_tasks), 0) + 1, false)")
+                                .query((rs, rowNum) -> 1)
+                                .single();
+                    }
+                    return null;
+                });
+    }
+
+    @Override
+    public ShardChecksum checksumShard(int shardId) {
+        return exportShard(shardId).checksum();
+    }
+
+    @Override
+    public void deleteShardData(int shardId) {
+        tx.execute(
+                status -> {
+                    deleteShardRows(shardId);
+                    return null;
+                });
+    }
+
+    @Override
+    public ShardState fenceShard(int shardId) {
+        return tx.execute(
+                status -> {
+                    jdbc.sql(
+                                    "INSERT INTO "
+                                            + schema
+                                            + ".shard_states (shard_id, range_id, updated_at) VALUES"
+                                            + " (:shardId, 0, now()) ON CONFLICT (shard_id) DO NOTHING")
+                            .param("shardId", shardId)
+                            .update();
+                    return jdbc.sql(
+                                    "UPDATE "
+                                            + schema
+                                            + ".shard_states SET range_id = range_id + 1,"
+                                            + " owner_id = NULL, lease_expires_at = NULL,"
+                                            + " updated_at = now() WHERE shard_id = :shardId"
+                                            + " RETURNING *")
+                            .param("shardId", shardId)
+                            .query((rs, rowNum) -> mapShardState(rs))
+                            .single();
+                });
+    }
+
+    @Override
+    public ShardState raiseShardRange(int shardId, long minRangeId) {
+        return tx.execute(
+                status -> {
+                    jdbc.sql(
+                                    "INSERT INTO "
+                                            + schema
+                                            + ".shard_states (shard_id, range_id, updated_at) VALUES"
+                                            + " (:shardId, 0, now()) ON CONFLICT (shard_id) DO NOTHING")
+                            .param("shardId", shardId)
+                            .update();
+                    return jdbc.sql(
+                                    "UPDATE "
+                                            + schema
+                                            + ".shard_states SET range_id = GREATEST(range_id + 1,"
+                                            + " :minRangeId), owner_id = NULL, lease_expires_at = NULL,"
+                                            + " updated_at = now() WHERE shard_id = :shardId RETURNING *")
+                            .param("minRangeId", minRangeId)
+                            .param("shardId", shardId)
+                            .query((rs, rowNum) -> mapShardState(rs))
+                            .single();
+                });
+    }
+
+    @Override
+    public boolean releaseOwnedShard(int shardId) {
+        return tx.execute(
+                status ->
+                        jdbc.sql(
+                                        "UPDATE "
+                                                + schema
+                                                + ".shard_states SET owner_id = NULL,"
+                                                + " lease_expires_at = NULL, updated_at = now()"
+                                                + " WHERE shard_id = :shardId AND owner_id IS NOT NULL")
+                                .param("shardId", shardId)
+                                .update()
+                                > 0);
+    }
+
+    private void deleteShardRows(int shardId) {
+        jdbc.sql(
+                        "DELETE FROM "
+                                + metadataSchema
+                                + ".request_id_records r WHERE EXISTS (SELECT 1 FROM "
+                                + schema
+                                + ".executions e WHERE e.shard_id = :shardId"
+                                + " AND e.namespace_id = r.namespace_id"
+                                + " AND e.workflow_id = r.workflow_id)")
+                .param("shardId", shardId)
+                .update();
+        for (String table :
+                List.of(
+                        "shard_tasks",
+                        "execution_snapshots",
+                        "history_events",
+                        "executions",
+                        "current_executions",
+                        "shard_states")) {
+            jdbc.sql("DELETE FROM " + schema + "." + table + " WHERE shard_id = :shardId")
+                    .param("shardId", shardId)
+                    .update();
+        }
     }
 
     private void fence(int shardId, long rangeId) {

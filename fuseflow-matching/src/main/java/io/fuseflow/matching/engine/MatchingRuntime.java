@@ -22,15 +22,27 @@ public final class MatchingRuntime implements AutoCloseable {
     private final Clock clock;
     private final Duration tickInterval;
     private final Duration renewInterval;
+    private final Duration claimInterval;
     private final ScheduledExecutorService executor;
     private volatile Instant lastRenew;
+    private volatile Instant lastClaim;
 
     public MatchingRuntime(MatchingEngine engine, Duration tickInterval, Duration renewInterval) {
+        this(engine, tickInterval, renewInterval, Duration.ZERO);
+    }
+
+    public MatchingRuntime(
+            MatchingEngine engine,
+            Duration tickInterval,
+            Duration renewInterval,
+            Duration claimInterval) {
         this.engine = engine;
         this.clock = engine.clock();
         this.tickInterval = tickInterval == null ? Duration.ofSeconds(1) : tickInterval;
         this.renewInterval = renewInterval == null ? Duration.ofSeconds(5) : renewInterval;
+        this.claimInterval = claimInterval == null ? Duration.ZERO : claimInterval;
         this.lastRenew = this.clock.instant();
+        this.lastClaim = this.clock.instant();
         this.executor =
                 Executors.newSingleThreadScheduledExecutor(
                         runnable -> {
@@ -63,6 +75,12 @@ public final class MatchingRuntime implements AutoCloseable {
             engine.heartbeatNode();
             engine.renewOwned();
             lastRenew = now;
+        }
+        if (!claimInterval.isZero()
+                && !claimInterval.isNegative()
+                && !now.isBefore(lastClaim.plus(claimInterval))) {
+            engine.claimExpiredPartitions(4);
+            lastClaim = now;
         }
         engine.tick(now);
     }

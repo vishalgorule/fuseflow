@@ -1,0 +1,200 @@
+name: fuseflow-staging
+
+# Three execution shard groups for M7 staging and local multi-group checks.
+# Start with: docker compose -f compose.staging.yaml up --build
+services:
+  postgres-meta:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: fuseflow_metadata
+      POSTGRES_USER: ${FUSEFLOW_DB_USER:-fuseflow}
+      POSTGRES_PASSWORD: ${FUSEFLOW_DB_PASSWORD:-fuseflow}
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${FUSEFLOW_DB_USER:-fuseflow} -d fuseflow_metadata"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  postgres-exec-1:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: fuseflow_exec_1
+      POSTGRES_USER: ${FUSEFLOW_DB_USER:-fuseflow}
+      POSTGRES_PASSWORD: ${FUSEFLOW_DB_PASSWORD:-fuseflow}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${FUSEFLOW_DB_USER:-fuseflow} -d fuseflow_exec_1"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  postgres-exec-2:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: fuseflow_exec_2
+      POSTGRES_USER: ${FUSEFLOW_DB_USER:-fuseflow}
+      POSTGRES_PASSWORD: ${FUSEFLOW_DB_PASSWORD:-fuseflow}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${FUSEFLOW_DB_USER:-fuseflow} -d fuseflow_exec_2"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  postgres-exec-3:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: fuseflow_exec_3
+      POSTGRES_USER: ${FUSEFLOW_DB_USER:-fuseflow}
+      POSTGRES_PASSWORD: ${FUSEFLOW_DB_PASSWORD:-fuseflow}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${FUSEFLOW_DB_USER:-fuseflow} -d fuseflow_exec_3"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  migrate-meta:
+    image: flyway/flyway:11
+    command:
+      - "-url=jdbc:postgresql://postgres-meta:5432/fuseflow_metadata"
+      - "-user=${FUSEFLOW_DB_USER:-fuseflow}"
+      - "-password=${FUSEFLOW_DB_PASSWORD:-fuseflow}"
+      - "-locations=filesystem:/flyway/migrations"
+      - "-connectRetries=10"
+      - "migrate"
+    volumes:
+      - ./fuseflow-persistence/src/main/resources/db/migration:/flyway/migrations:ro
+    depends_on:
+      postgres-meta:
+        condition: service_healthy
+
+  migrate-exec-1:
+    image: flyway/flyway:11
+    command:
+      - "-url=jdbc:postgresql://postgres-exec-1:5432/fuseflow_exec_1"
+      - "-user=${FUSEFLOW_DB_USER:-fuseflow}"
+      - "-password=${FUSEFLOW_DB_PASSWORD:-fuseflow}"
+      - "-locations=filesystem:/flyway/migrations"
+      - "-connectRetries=10"
+      - "migrate"
+    volumes:
+      - ./fuseflow-persistence/src/main/resources/db/migration:/flyway/migrations:ro
+    depends_on:
+      postgres-exec-1:
+        condition: service_healthy
+
+  migrate-exec-2:
+    image: flyway/flyway:11
+    command:
+      - "-url=jdbc:postgresql://postgres-exec-2:5432/fuseflow_exec_2"
+      - "-user=${FUSEFLOW_DB_USER:-fuseflow}"
+      - "-password=${FUSEFLOW_DB_PASSWORD:-fuseflow}"
+      - "-locations=filesystem:/flyway/migrations"
+      - "-connectRetries=10"
+      - "migrate"
+    volumes:
+      - ./fuseflow-persistence/src/main/resources/db/migration:/flyway/migrations:ro
+    depends_on:
+      postgres-exec-2:
+        condition: service_healthy
+
+  migrate-exec-3:
+    image: flyway/flyway:11
+    command:
+      - "-url=jdbc:postgresql://postgres-exec-3:5432/fuseflow_exec_3"
+      - "-user=${FUSEFLOW_DB_USER:-fuseflow}"
+      - "-password=${FUSEFLOW_DB_PASSWORD:-fuseflow}"
+      - "-locations=filesystem:/flyway/migrations"
+      - "-connectRetries=10"
+      - "migrate"
+    volumes:
+      - ./fuseflow-persistence/src/main/resources/db/migration:/flyway/migrations:ro
+    depends_on:
+      postgres-exec-3:
+        condition: service_healthy
+
+  history:
+    build:
+      context: .
+      dockerfile: Dockerfile.history
+    environment:
+      FUSEFLOW_DB_URL: jdbc:postgresql://postgres-meta:5432/fuseflow_metadata
+      FUSEFLOW_GRPC_PORT: "9090"
+      FUSEFLOW_MANAGEMENT_PORT: "8081"
+      FUSEFLOW_HISTORY_NODE_ID: history-1
+      FUSEFLOW_HISTORY_NODE_ADDRESS: history:9090
+      FUSEFLOW_MATCHING_ENDPOINT: matching:9090
+      FUSEFLOW_SHARD_COUNT: "4096"
+      FUSEFLOW_EXECUTION_GROUP_ENDPOINTS: "exec-1=jdbc:postgresql://postgres-exec-1:5432/fuseflow_exec_1,exec-2=jdbc:postgresql://postgres-exec-2:5432/fuseflow_exec_2,exec-3=jdbc:postgresql://postgres-exec-3:5432/fuseflow_exec_3"
+    depends_on:
+      migrate-meta:
+        condition: service_completed_successfully
+      migrate-exec-1:
+        condition: service_completed_successfully
+      migrate-exec-2:
+        condition: service_completed_successfully
+      migrate-exec-3:
+        condition: service_completed_successfully
+
+  matching:
+    build:
+      context: .
+      dockerfile: Dockerfile.matching
+    environment:
+      FUSEFLOW_DB_URL: jdbc:postgresql://postgres-meta:5432/fuseflow_metadata
+      FUSEFLOW_GRPC_PORT: "9090"
+      FUSEFLOW_MANAGEMENT_PORT: "8081"
+      FUSEFLOW_MATCHING_NODE_ID: matching-1
+      FUSEFLOW_MATCHING_NODE_ADDRESS: matching:9090
+    depends_on:
+      migrate-meta:
+        condition: service_completed_successfully
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile.api
+    environment:
+      FUSEFLOW_DB_URL: jdbc:postgresql://postgres-meta:5432/fuseflow_metadata
+      FUSEFLOW_API_PORT: "8080"
+      FUSEFLOW_MANAGEMENT_PORT: "8081"
+      FUSEFLOW_GRPC_PORT: "9090"
+      FUSEFLOW_HISTORY_ENDPOINT: history:9090
+      FUSEFLOW_MATCHING_ENDPOINT: matching:9090
+      FUSEFLOW_SHARD_COUNT: "4096"
+      FUSEFLOW_EXECUTION_GROUP_ENDPOINTS: "exec-1=jdbc:postgresql://postgres-exec-1:5432/fuseflow_exec_1,exec-2=jdbc:postgresql://postgres-exec-2:5432/fuseflow_exec_2,exec-3=jdbc:postgresql://postgres-exec-3:5432/fuseflow_exec_3"
+    ports:
+      - "8080:8080"
+      - "8081:8081"
+      - "9090:9090"
+    depends_on:
+      migrate-meta:
+        condition: service_completed_successfully
+      migrate-exec-1:
+        condition: service_completed_successfully
+      migrate-exec-2:
+        condition: service_completed_successfully
+      migrate-exec-3:
+        condition: service_completed_successfully
+      history:
+        condition: service_started
+      matching:
+        condition: service_started
+
+  internal-worker:
+    build:
+      context: .
+      dockerfile: Dockerfile.internal-worker
+    environment:
+      FUSEFLOW_ENDPOINT: api:9090
+      FUSEFLOW_HISTORY_ENDPOINT: history:9090
+      FUSEFLOW_MATCHING_ENDPOINT: matching:9090
+    depends_on:
+      migrate-meta:
+        condition: service_completed_successfully
+      history:
+        condition: service_started
+      matching:
+        condition: service_started
+      api:
+        condition: service_started
