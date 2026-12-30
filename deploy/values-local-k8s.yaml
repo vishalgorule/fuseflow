@@ -70,7 +70,7 @@ internalWorker:
       memory: 384Mi
 
 dashboard:
-  enabled: false
+  enabled: true
 
 migrate:
   resources:

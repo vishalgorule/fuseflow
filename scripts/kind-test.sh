@@ -143,6 +143,21 @@ run_smoke() {
     fi
     pass "Unauthenticated request reaches API and is rejected with 401 (not 403)"
 
+    local dash_code
+    dash_code="$(curl -sS -o "$TMP_BODY" -w "%{http_code}" \
+        --resolve "${API_HOST}:${API_PORT}:127.0.0.1" \
+        --cacert "$TLS_DIR/tls.crt" "${BASE_URL}/healthz" 2>/dev/null || true)"
+    if [[ "$dash_code" != "200" ]] || ! grep -q "ok" "$TMP_BODY"; then
+        fail "Dashboard health check failed: HTTP ${dash_code}"
+    fi
+    dash_code="$(curl -sS -o "$TMP_BODY" -w "%{http_code}" \
+        --resolve "${API_HOST}:${API_PORT}:127.0.0.1" \
+        --cacert "$TLS_DIR/tls.crt" "${BASE_URL}/workflows" 2>/dev/null || true)"
+    if [[ "$dash_code" != "200" ]] || ! grep -q "FuseFlow Dashboard" "$TMP_BODY"; then
+        fail "Dashboard SPA route failed: HTTP ${dash_code}"
+    fi
+    pass "Dashboard is served through ingress with SPA fallback"
+
     login
     pass "Admin login through ingress returned a bearer token"
 

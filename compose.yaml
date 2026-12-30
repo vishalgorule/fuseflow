@@ -124,6 +124,25 @@ services:
       matching:
         condition: service_healthy
 
+  dashboard:
+    profiles: ["core"]
+    image: fuseflow-dashboard:${FUSEFLOW_VERSION:-local}
+    build:
+      context: .
+      dockerfile: Dockerfile.dashboard
+      args: *build-args
+    ports:
+      - "3000:8080"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O - http://127.0.0.1:8080/healthz | grep -q ok"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 10s
+    depends_on:
+      api:
+        condition: service_healthy
+
   internal-worker:
     profiles: ["core"]
     image: fuseflow-internal-worker:${FUSEFLOW_VERSION:-local}

@@ -86,7 +86,7 @@ kubectl -n kube-system rollout status deployment/metrics-server --timeout=180s
 kubectl wait --for=condition=Available apiservice/v1beta1.metrics.k8s.io --timeout=180s
 
 GIT_COMMIT="$(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null || echo local)"
-for service in api history matching internal-worker migrate; do
+for service in api history matching internal-worker migrate dashboard; do
     echo "Building fuseflow-${service}:local"
     docker build \
         --build-arg VERSION=local \
@@ -126,6 +126,11 @@ for ns in "$NAMESPACE" "$ISTIO_NAMESPACE"; do
         --dry-run=client -o yaml | kubectl apply -f -
 done
 
+for file in peer-authentication.yaml authorization-policies.yaml gateway.yaml \
+    virtual-services.yaml destination-rules.yaml service-entry-postgres.yaml; do
+    kubectl apply -f "$ROOT/deploy/istio/$file"
+done
+
 echo "Installing Helm release ${RELEASE}"
 existing_release=0
 if helm status "$RELEASE" -n "$NAMESPACE" >/dev/null 2>&1; then
@@ -140,19 +145,16 @@ if [[ "$existing_release" == "1" ]]; then
     kubectl -n "$NAMESPACE" rollout restart \
         deployment/fuseflow-api \
         deployment/fuseflow-internal-worker \
+        deployment/fuseflow-dashboard \
         statefulset/fuseflow-history \
         statefulset/fuseflow-matching >/dev/null
 fi
-
-for file in peer-authentication.yaml authorization-policies.yaml gateway.yaml \
-    virtual-services.yaml destination-rules.yaml service-entry-postgres.yaml; do
-    kubectl apply -f "$ROOT/deploy/istio/$file"
-done
 
 kubectl -n "$NAMESPACE" rollout status deployment/fuseflow-api --timeout=300s
 kubectl -n "$NAMESPACE" rollout status deployment/fuseflow-internal-worker --timeout=300s
 kubectl -n "$NAMESPACE" rollout status statefulset/fuseflow-history --timeout=300s
 kubectl -n "$NAMESPACE" rollout status statefulset/fuseflow-matching --timeout=300s
+kubectl -n "$NAMESPACE" rollout status deployment/fuseflow-dashboard --timeout=300s
 
 cat <<EOF
 Kind cluster is ready.

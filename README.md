@@ -8,8 +8,7 @@ workflow tasks), M3 (matching service, real workers, retries, sticky execution),
 M4 (full workflow features), M5 (schedules, internal worker, retention, archival,
 and rebalancing), M6 (worker versioning, operations API, and auth), M7 (multi-group
 shard routing, online shard moves, capacity limits, and cluster presets), and M8
-(containers, Compose, Helm, Istio mesh, and kind checks) are complete. The M8 dashboard
-is deferred and is not included in Compose or enabled in the Helm chart.
+(dashboard, containers, Compose, Helm, Istio mesh, and kind checks) are complete.
 `fuseflow-matching` owns task queue partitions, leases,
 durable backlog, long poll, dispatch leases, rate limits, backlog caps, and no-poller
 alerts. `fuseflow-history` runs workflow and activity lifecycles, server-side retries,
@@ -30,7 +29,7 @@ them over gRPC.
 - Java 25
 - Docker with Docker Compose
 - `kind`, `kubectl`, `helm`, and `openssl` for the local Kubernetes and Istio checks
-- Node 24 and npm when working on `fuseflow-dashboard` (deferred)
+- Node 24 and npm when working on `fuseflow-dashboard`
 
 ## Quick start
 
@@ -47,11 +46,13 @@ curl http://localhost:8081/readyz
 docker compose logs api
 ```
 
-The `core` profile starts Postgres 16, the migration job, history, matching, API, and the
-internal worker. The API listens on `http://localhost:8080`. The API health endpoints are on
-port 8081. Inside Compose, history and matching listen on gRPC port 9090 and health port 8081.
-Compose has auth enabled by default. Log in as `admin` / `change-me`, or use the bootstrap
-internal API key for workers. Change the defaults in `.env` before any shared use.
+The `core` profile starts Postgres 16, the migration job, history, matching, API, the
+internal worker, and the dashboard. The API listens on `http://localhost:8080`. The
+dashboard is at `http://localhost:3000` and forwards `/v1` to the API for local use. The API
+health endpoints are on port 8081. Inside Compose, history and matching listen on gRPC port
+9090 and health port 8081. Compose has auth enabled by default. Log in to the dashboard as
+`admin` / `change-me`, or use the bootstrap internal API key for workers. Change the defaults
+in `.env` before any shared use.
 
 Add the example worker with `docker compose --profile core --profile with-worker up -d` or
 use the single-JVM development profile with `docker compose --profile dev up -d`.
@@ -123,6 +124,7 @@ The services call each other through gRPC. See
 | `matching` | `Dockerfile.matching` | Owns task queue partitions and dispatch |
 | `api` | `Dockerfile.api` | REST and gRPC API for clients, workers, and dashboard |
 | `internal-worker` | `Dockerfile.internal-worker` | Runs schedule and rebalance system workflows in `fuseflow-system` |
+| `dashboard` | `Dockerfile.dashboard` | React console on port 3000; nginx forwards `/v1` to the API |
 | `worker` (`with-worker`) | `Dockerfile.example` | Optional SDK example worker |
 | `dev` (`dev`) | `Dockerfile.api` | Single-JVM API, history, and matching for development; auth off |
 
@@ -139,9 +141,9 @@ logged after `FUSEFLOW_HISTORY_ARCHIVE_ALERT_WINDOW`.
 
 ## Kubernetes and Istio (local)
 
-The local Kubernetes path creates a three-node `kind` cluster with Istio, builds the five
-service images, installs the Helm chart, and applies STRICT mTLS, default-deny
-AuthorizationPolicies, and ingress routes:
+The local Kubernetes path creates a three-node `kind` cluster with Istio, builds the local
+images, installs the Helm chart with the dashboard enabled, and applies STRICT mTLS,
+default-deny AuthorizationPolicies, and ingress routes:
 
 ```bash
 ./scripts/kind-up.sh                 # create cluster, install Istio and FuseFlow
@@ -151,15 +153,15 @@ AuthorizationPolicies, and ingress routes:
 ```
 
 The chart is in `deploy/helm/fuseflow`; local values are in `deploy/values-local-k8s.yaml`.
-The chart has `dashboard.enabled: false` because the dashboard is deferred. The local values
-use small CPU and memory settings for a laptop. Tune them for real clusters and see
+The dashboard is enabled in the chart. On kind it is served at
+`https://console.fuseflow:18443` through the Istio ingress gateway. The local values use
+small CPU and memory settings for a laptop. Tune them for real clusters and see
 [`docs/10-risks-and-limits.md`](docs/10-risks-and-limits.md) for limits and measured local
 results. Deployment details are in
 [`docs/13-containers-kubernetes-istio.md`](docs/13-containers-kubernetes-istio.md).
 
 ## Limits
 
-- The dashboard is deferred in M8. It is not in Compose and the Helm chart has it disabled.
 - Local Compose runs one replica of each service. Local kind uses small CPU limits, one
   Postgres pod, and `metrics-server`; `scripts/kind-test.sh --hpa` checks CPU HPA scaling.
 - Local kind load and mixed results are smoke measurements on one laptop, not production
@@ -170,19 +172,20 @@ results. Deployment details are in
 
 ## M8 status (2026-12-30)
 
-Local M8 work is complete except the dashboard and flow F18. Local checks passed:
-Compose end-to-end, full kind `--all` (smoke, mesh, rolling, failure, load, mixed), and
-`--hpa` with metrics-server. Local fixes included: deterministic M6 rate-limit test,
-restored Compose services, Hikari pool limit 5, worker queue-partition startup fix, and
-the `--hpa` wait fix.
+Local M8 work is complete, including the dashboard. The dashboard has login with HttpOnly
+refresh cookies, workflow list/search, start, detail with live history and actions, schedules,
+task queues, and admin pages. Local checks passed: dashboard unit tests (12/12), production
+build, Compose end-to-end, browser flow (admin login, start, history, cancel, logout, reload
+session restore, viewer read-only), kind smoke with the dashboard through Istio, full kind
+`--all` (smoke, mesh, rolling, failure, load, mixed), and `--hpa` with metrics-server.
 
 Still open for future work:
 
-- Dashboard and flow F18 are deferred.
 - Staging checks are not run: chaos C1-C17, DR restore, three-zone failover, rolling
   upgrade under heavy load, 50,000 transitions/s, and staging profile deployment.
 - The v1 tag waits for the commit.
 - Tune PDB drain and resource limits on staging.
+- Add the Playwright F18 check as a committed test dependency when CI has browsers.
 
 ## Modules
 
@@ -196,7 +199,7 @@ Still open for future work:
 | `fuseflow-internal-worker` | service | Runs system workflows in `fuseflow-system` (M5) |
 | `fuseflow-example` | example | Order workflow and worker for local end-to-end runs |
 | `fuseflow-sdk` | library | Java SDK: annotations, replay, worker loops (M2) |
-| `fuseflow-dashboard` | React app | Browser console (M8, deferred) |
+| `fuseflow-dashboard` | React app | Browser console (M8) |
 
 ## Migrations
 
@@ -217,4 +220,4 @@ not available.
   - Put a dependency used by some modules in the root `<dependencyManagement>`. Then list it in the module POM without a version.
   - The Spring Boot parent manages third-party versions. Do not repeat versions in module POMs.
   - Do not add a plugin to each module if the root `pom.xml` can configure it in `pluginManagement`.
-- Dashboard: `npm ci`, `npm run build`, `npm test`.
+- Dashboard: `npm ci`, `npm test`, `npm run build`. Use `npm run dev` for port 5173 with `/v1` proxied to `http://localhost:8080`.

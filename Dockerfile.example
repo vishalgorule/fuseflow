@@ -37,6 +37,6 @@ LABEL org.opencontainers.image.title="fuseflow-example" \
 RUN groupadd --system --gid 10001 fuseflow \
     && useradd --system --uid 10001 --gid fuseflow --home-dir /app --shell /usr/sbin/nologin fuseflow
 WORKDIR /app
-COPY --from=build --chown=10001:10001 /workspace/fuseflow-example/target/fuseflow-example-0.0.1-SNAPSHOT.jar /app/app.jar
+COPY --from=build --chown=10001:10001 /workspace/fuseflow-example/target/fuseflow-example.jar /app/app.jar
 USER 10001:10001
 ENTRYPOINT ["java", "-XX:MaxRAMPercentage=75", "-jar", "/app/app.jar"]

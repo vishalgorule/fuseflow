@@ -37,6 +37,26 @@ spec:
 apiVersion: security.istio.io/v1
 kind: AuthorizationPolicy
 metadata:
+  name: allow-ingress-to-dashboard
+  namespace: fuseflow
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: fuseflow-dashboard
+  action: ALLOW
+  rules:
+    - from:
+        - source:
+            principals:
+              - cluster.local/ns/istio-system/sa/istio-ingressgateway-service-account
+      to:
+        - operation:
+            ports:
+              - "8080"
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
   name: allow-to-history
   namespace: fuseflow
 spec:
