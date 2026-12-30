@@ -1,4 +1,4 @@
-package io.fuseflow.api.cluster;
+package io.fuseflow.api.service;
 
 import io.fuseflow.persistence.routing.ShardPlanner;
 import io.fuseflow.persistence.spi.MetadataStore;

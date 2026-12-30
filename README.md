@@ -54,8 +54,7 @@ health endpoints are on port 8081. Inside Compose, history and matching listen o
 `admin` / `change-me`, or use the bootstrap internal API key for workers. Change the defaults
 in `.env` before any shared use.
 
-Add the example worker with `docker compose --profile core --profile with-worker up -d` or
-use the single-JVM development profile with `docker compose --profile dev up -d`.
+Add the example worker with `docker compose --profile core --profile with-worker up -d`.
 
 ## Run end to end
 
@@ -126,7 +125,6 @@ The services call each other through gRPC. See
 | `internal-worker` | `Dockerfile.internal-worker` | Runs schedule and rebalance system workflows in `fuseflow-system` |
 | `dashboard` | `Dockerfile.dashboard` | React console on port 3000; nginx forwards `/v1` to the API |
 | `worker` (`with-worker`) | `Dockerfile.example` | Optional SDK example worker |
-| `dev` (`dev`) | `Dockerfile.api` | Single-JVM API, history, and matching for development; auth off |
 
 Local defaults: user `fuseflow`, password `fuseflow`. Copy `.env.example` to `.env` to
 override them. Do not commit `.env`.

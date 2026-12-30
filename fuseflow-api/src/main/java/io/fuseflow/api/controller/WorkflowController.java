@@ -1,6 +1,6 @@
 package io.fuseflow.api.controller;
 
-import io.fuseflow.api.service.WorkflowCommands;
+import io.fuseflow.api.commands.WorkflowCommands;
 import io.fuseflow.api.service.WorkflowService;
 import io.fuseflow.contracts.json.Json;
 import io.fuseflow.contracts.model.QueryWorkflowResult;

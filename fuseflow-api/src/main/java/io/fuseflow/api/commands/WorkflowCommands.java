@@ -1,4 +1,4 @@
-package io.fuseflow.api.service;
+package io.fuseflow.api.commands;
 
 import java.util.Map;
 

@@ -1,6 +1,6 @@
-package io.fuseflow.api.auth;
+package io.fuseflow.api.auth.controller;
 
-import io.fuseflow.api.cluster.ClusterAdminService;
+import io.fuseflow.api.service.ClusterAdminService;
 import io.fuseflow.persistence.routing.ShardPlanner;
 import io.fuseflow.persistence.spi.model.ShardMove;
 

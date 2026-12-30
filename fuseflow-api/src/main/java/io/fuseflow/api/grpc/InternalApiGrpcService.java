@@ -1,7 +1,7 @@
 package io.fuseflow.api.grpc;
 
 import com.google.protobuf.ByteString;
-import io.fuseflow.api.support.SystemNamespaces;
+import io.fuseflow.api.helper.SystemNamespaces;
 import io.fuseflow.contracts.error.HistoryException;
 import io.fuseflow.contracts.error.HistoryException.Code;
 import io.fuseflow.contracts.json.Json;

@@ -1,7 +1,6 @@
 package io.fuseflow.api.service;
 
 import io.fuseflow.api.client.HistoryClient;
-import io.fuseflow.api.support.NamespaceLookup;
 import io.fuseflow.contracts.error.HistoryException;
 import io.fuseflow.contracts.error.HistoryException.Code;
 import io.fuseflow.persistence.spi.MetadataStore;
@@ -21,17 +20,17 @@ public class SearchAttributeService {
 
     private final MetadataStore metadataStore;
     private final HistoryClient historyClient;
-    private final NamespaceLookup namespaceLookup;
+    private final NamespaceService namespaceService;
     private final Clock clock;
 
     public SearchAttributeService(
             MetadataStore metadataStore,
             HistoryClient historyClient,
-            NamespaceLookup namespaceLookup,
+            NamespaceService namespaceService,
             Clock clock) {
         this.metadataStore = metadataStore;
         this.historyClient = historyClient;
-        this.namespaceLookup = namespaceLookup;
+        this.namespaceService = namespaceService;
         this.clock = clock;
     }
 
@@ -115,7 +114,7 @@ public class SearchAttributeService {
     }
     private void requireNamespaceIfPresent(String namespaceName) {
         if (namespaceName != null && !namespaceName.isBlank()) {
-            namespaceLookup.require(namespaceName);
+            namespaceService.require(namespaceName);
         }
     }
 

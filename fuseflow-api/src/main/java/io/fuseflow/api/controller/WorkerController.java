@@ -1,6 +1,6 @@
 package io.fuseflow.api.controller;
 
-import io.fuseflow.api.service.WorkerCommands;
+import io.fuseflow.api.commands.WorkerCommands;
 import io.fuseflow.api.service.WorkerService;
 import io.fuseflow.contracts.model.PolledActivityTask;
 import io.fuseflow.contracts.model.PolledWorkflowTask;

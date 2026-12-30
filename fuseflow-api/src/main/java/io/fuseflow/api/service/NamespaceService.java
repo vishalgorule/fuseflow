@@ -1,10 +1,9 @@
-package io.fuseflow.api.namespace;
+package io.fuseflow.api.service;
 
 import io.fuseflow.api.client.HistoryClient;
+import io.fuseflow.api.commands.NamespaceCommands;
 import io.fuseflow.api.client.MatchingClient;
-import io.fuseflow.api.schedule.ScheduleManager;
-import io.fuseflow.api.support.NamespaceLookup;
-import io.fuseflow.api.support.SystemNamespaces;
+import io.fuseflow.api.helper.SystemNamespaces;
 import io.fuseflow.contracts.error.HistoryException;
 import io.fuseflow.contracts.error.HistoryException.Code;
 import io.fuseflow.persistence.spi.MetadataStore;
@@ -31,25 +30,22 @@ public class NamespaceService {
             Pattern.compile("[A-Za-z0-9][A-Za-z0-9_-]{0,63}");
 
     private final MetadataStore metadataStore;
-    private final NamespaceLookup namespaceLookup;
     private final HistoryClient historyClient;
     private final MatchingClient matchingClient;
     private final Clock clock;
 
     public NamespaceService(
             MetadataStore metadataStore,
-            NamespaceLookup namespaceLookup,
             HistoryClient historyClient,
             MatchingClient matchingClient,
             Clock clock) {
         this.metadataStore = metadataStore;
-        this.namespaceLookup = namespaceLookup;
         this.historyClient = historyClient;
         this.matchingClient = matchingClient;
         this.clock = clock;
     }
 
-    public Namespace create(CreateCommand command) {
+    public Namespace create(NamespaceCommands.Create command) {
         if (command == null
                 || command.name() == null
                 || !NAME_PATTERN.matcher(command.name()).matches()) {
@@ -96,16 +92,26 @@ public class NamespaceService {
     }
 
     public Namespace get(String namespaceName) {
-        return namespaceLookup.require(namespaceName);
+        return require(namespaceName);
+    }
+
+    public Namespace require(String name) {
+        Namespace namespace = metadataStore.getNamespaceByName(name);
+        if (namespace == null) {
+            throw new HistoryException(Code.NOT_FOUND, "Namespace not found: " + name);
+        }
+        return namespace;
     }
 
     public Namespace getById(UUID namespaceId) {
         return metadataStore.getNamespace(namespaceId);
     }
 
-    public Namespace update(String namespaceName, UpdateCommand command) {
-        Namespace existing = namespaceLookup.require(namespaceName);
-        UpdateCommand safe = command == null ? new UpdateCommand(null, null, null, null, null, null, null, null) : command;
+    public Namespace update(String namespaceName, NamespaceCommands.Update command) {
+        Namespace existing = require(namespaceName);
+        NamespaceCommands.Update safe = command == null
+                ? new NamespaceCommands.Update(null, null, null, null, null, null, null, null)
+                : command;
         int retentionDays =
                 safe.retentionDays() == null ? existing.retentionDays() : safe.retentionDays();
         validateRetention(retentionDays);
@@ -149,7 +155,7 @@ public class NamespaceService {
     }
 
     public Namespace deprecate(String namespaceName) {
-        Namespace existing = namespaceLookup.require(namespaceName);
+        Namespace existing = require(namespaceName);
         return metadataStore.updateNamespace(
                 copyBuilder(existing, clock.instant())
                         .status(NamespaceStatus.DEPRECATED)
@@ -197,7 +203,7 @@ public class NamespaceService {
             try {
                 historyClient.terminateWorkflow(
                         system.namespaceId(),
-                        ScheduleManager.scheduleWorkflowId(schedule.scheduleId()),
+                        SchedulerService.scheduleWorkflowId(schedule.scheduleId()),
                         null,
                         "Namespace deleted: " + namespaceName,
                         null,
@@ -263,28 +269,5 @@ public class NamespaceService {
             throw new HistoryException(
                     Code.INVALID_ARGUMENT, "archivalUri must match s3://<bucket>[/<prefix>]");
         }
-    }
-
-    public record CreateCommand(
-            String name,
-            String description,
-            String ownerEmail,
-            Integer retentionDays,
-            Integer apiRateLimitRps,
-            Integer taskQueueRateLimitOps,
-            Boolean historyArchival,
-            Boolean visibilityArchival,
-            String archivalUri) {
-    }
-
-    public record UpdateCommand(
-            String description,
-            String ownerEmail,
-            Integer retentionDays,
-            Integer apiRateLimitRps,
-            Integer taskQueueRateLimitOps,
-            Boolean historyArchival,
-            Boolean visibilityArchival,
-            String archivalUri) {
     }
 }

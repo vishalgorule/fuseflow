@@ -1,5 +1,8 @@
-package io.fuseflow.api.auth;
+package io.fuseflow.api.auth.controller;
 
+import io.fuseflow.api.auth.AuthContext;
+import io.fuseflow.api.auth.AuthPrincipal;
+import io.fuseflow.api.auth.AuthService;
 import io.fuseflow.contracts.error.HistoryException;
 import io.fuseflow.contracts.error.HistoryException.Code;
 

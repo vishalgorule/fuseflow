@@ -1,4 +1,4 @@
-package io.fuseflow.api.auth;
+package io.fuseflow.api.auth.crypto;
 
 import io.fuseflow.contracts.error.HistoryException;
 import io.fuseflow.contracts.error.HistoryException.Code;

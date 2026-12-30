@@ -1,6 +1,6 @@
 package io.fuseflow.api.controller;
 
-import io.fuseflow.api.schedule.ScheduleManager;
+import io.fuseflow.api.service.SchedulerService;
 import io.fuseflow.contracts.json.Json;
 import io.fuseflow.persistence.spi.model.Schedule;
 import io.fuseflow.persistence.spi.model.ScheduleRun;
@@ -23,22 +23,22 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Schedule REST API for a namespace. Business logic lives in {@link ScheduleManager}.
+ * Schedule REST API for a namespace. Business logic lives in {@link SchedulerService}.
  */
 @RestController
 @RequestMapping("/v1/namespaces/{ns}/schedules")
 public class ScheduleController {
 
-    private final ScheduleManager scheduleManager;
+    private final SchedulerService scheduleManager;
 
-    public ScheduleController(ScheduleManager scheduleManager) {
+    public ScheduleController(SchedulerService scheduleManager) {
         this.scheduleManager = scheduleManager;
     }
 
     @PostMapping
     public ResponseEntity<Map<String, Object>> create(
             @PathVariable("ns") String ns, @RequestBody CreateScheduleBody body) {
-        ScheduleManager.ScheduleView view =
+        SchedulerService.ScheduleView view =
                 scheduleManager.create(
                         ns,
                         body == null ? null : body.scheduleId(),
@@ -55,7 +55,7 @@ public class ScheduleController {
     public List<Map<String, Object>> list(@PathVariable("ns") String ns) {
         List<Map<String, Object>> result = new ArrayList<>();
         for (Schedule schedule : scheduleManager.list(ns)) {
-            result.add(toMap(new ScheduleManager.ScheduleView(schedule, List.of())));
+            result.add(toMap(new SchedulerService.ScheduleView(schedule, List.of())));
         }
         return result;
     }
@@ -85,14 +85,14 @@ public class ScheduleController {
                         body == null ? null : body.catchUpWindowMs(),
                         body == null ? null : body.jitterMs(),
                         body == null ? null : body.expectedVersion());
-        return toMap(new ScheduleManager.ScheduleView(schedule, List.of()));
+        return toMap(new SchedulerService.ScheduleView(schedule, List.of()));
     }
 
     @PostMapping("/{scheduleId}/pause")
     public Map<String, Object> pause(
             @PathVariable("ns") String ns, @PathVariable("scheduleId") String scheduleId) {
         return toMap(
-                new ScheduleManager.ScheduleView(
+                new SchedulerService.ScheduleView(
                         scheduleManager.pause(ns, scheduleId), List.of()));
     }
 
@@ -100,7 +100,7 @@ public class ScheduleController {
     public Map<String, Object> unpause(
             @PathVariable("ns") String ns, @PathVariable("scheduleId") String scheduleId) {
         return toMap(
-                new ScheduleManager.ScheduleView(
+                new SchedulerService.ScheduleView(
                         scheduleManager.unpause(ns, scheduleId), List.of()));
     }
 
@@ -109,7 +109,7 @@ public class ScheduleController {
             @PathVariable("ns") String ns,
             @PathVariable("scheduleId") String scheduleId,
             @RequestBody(required = false) TriggerBody body) {
-        ScheduleManager.TriggerResult result =
+        SchedulerService.TriggerResult result =
                 scheduleManager.trigger(
                         ns,
                         scheduleId,
@@ -127,7 +127,7 @@ public class ScheduleController {
             @PathVariable("ns") String ns,
             @PathVariable("scheduleId") String scheduleId,
             @RequestBody BackfillBody body) {
-        ScheduleManager.BackfillResult result =
+        SchedulerService.BackfillResult result =
                 scheduleManager.backfill(
                         ns,
                         scheduleId,
@@ -148,7 +148,7 @@ public class ScheduleController {
         return ResponseEntity.noContent().build();
     }
 
-    static Map<String, Object> toMap(ScheduleManager.ScheduleView view) {
+    static Map<String, Object> toMap(SchedulerService.ScheduleView view) {
         Schedule schedule = view.schedule();
         Map<String, Object> map = new LinkedHashMap<>();
         map.put("scheduleId", schedule.scheduleId());

@@ -1,4 +1,4 @@
-package io.fuseflow.api.service;
+package io.fuseflow.api.commands;
 
 import io.fuseflow.contracts.model.StickyAttributes;
 import io.fuseflow.contracts.model.WorkflowCommand;

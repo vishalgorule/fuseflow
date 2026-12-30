@@ -1,10 +1,10 @@
 package io.fuseflow.api.service;
 
 import io.fuseflow.api.client.HistoryClient;
-import io.fuseflow.api.support.NamespaceLookup;
-import io.fuseflow.api.support.PayloadLimits;
-import io.fuseflow.api.support.RequestParsing;
-import io.fuseflow.api.support.SystemNamespaces;
+import io.fuseflow.api.commands.WorkflowCommands;
+import io.fuseflow.api.helper.PayloadLimits;
+import io.fuseflow.api.helper.RequestParsing;
+import io.fuseflow.api.helper.SystemNamespaces;
 import io.fuseflow.contracts.error.HistoryException;
 import io.fuseflow.contracts.error.HistoryException.Code;
 import io.fuseflow.contracts.model.QueryWorkflowResult;
@@ -32,15 +32,15 @@ public class WorkflowService {
     private static final long DEFAULT_WORKFLOW_TASK_TIMEOUT_MS = 10_000;
 
     private final HistoryClient historyClient;
-    private final NamespaceLookup namespaceLookup;
+    private final NamespaceService namespaceService;
 
-    public WorkflowService(HistoryClient historyClient, NamespaceLookup namespaceLookup) {
+    public WorkflowService(HistoryClient historyClient, NamespaceService namespaceService) {
         this.historyClient = historyClient;
-        this.namespaceLookup = namespaceLookup;
+        this.namespaceService = namespaceService;
     }
 
     public StartWorkflowResult start(String namespaceName, WorkflowCommands.Start command) {
-        Namespace namespace = namespaceLookup.require(namespaceName);
+        Namespace namespace = namespaceService.require(namespaceName);
         if (command == null) {
             throw new HistoryException(Code.INVALID_ARGUMENT, "Start request body is required");
         }
@@ -51,7 +51,7 @@ public class WorkflowService {
 
     public StartWorkflowResult signalWithStart(
             String namespaceName, String workflowId, WorkflowCommands.SignalWithStart command) {
-        Namespace namespace = namespaceLookup.require(namespaceName);
+        Namespace namespace = namespaceService.require(namespaceName);
         if (command == null) {
             throw new HistoryException(
                     Code.INVALID_ARGUMENT, "Signal-with-start request body is required");
@@ -86,7 +86,7 @@ public class WorkflowService {
     }
 
     public WorkflowDescription describe(String namespaceName, String workflowId, String runId) {
-        Namespace namespace = namespaceLookup.require(namespaceName);
+        Namespace namespace = namespaceService.require(namespaceName);
         return historyClient.describeWorkflow(
                 namespace.namespaceId(), workflowId, RequestParsing.parseUuidOrNull(runId));
     }
@@ -99,7 +99,7 @@ public class WorkflowService {
             Long fromEventId,
             Integer maxBytes,
             boolean waitForNewEvent) {
-        Namespace namespace = namespaceLookup.require(namespaceName);
+        Namespace namespace = namespaceService.require(namespaceName);
         if (maxBytes != null && maxBytes < 0) {
             throw new HistoryException(Code.INVALID_ARGUMENT, "maxBytes must not be negative");
         }
@@ -114,7 +114,7 @@ public class WorkflowService {
     }
 
     public void delete(String namespaceName, String workflowId, String runId) {
-        Namespace namespace = namespaceLookup.require(namespaceName);
+        Namespace namespace = namespaceService.require(namespaceName);
         historyClient.deleteWorkflow(
                 namespace.namespaceId(), workflowId, RequestParsing.parseUuidOrNull(runId));
     }
@@ -129,7 +129,7 @@ public class WorkflowService {
             int pageSize,
             String nextPageToken,
             String orderBy) {
-        Namespace namespace = namespaceLookup.require(namespaceName);
+        Namespace namespace = namespaceService.require(namespaceName);
         if (pageSize < 1 || pageSize > 1_000) {
             throw new HistoryException(Code.INVALID_ARGUMENT, "pageSize must be in range 1..1000");
         }
@@ -138,13 +138,13 @@ public class WorkflowService {
     }
 
     public long count(String namespaceName, String query) {
-        Namespace namespace = namespaceLookup.require(namespaceName);
+        Namespace namespace = namespaceService.require(namespaceName);
         return historyClient.countWorkflows(namespace.namespaceId(), query);
     }
 
     public void terminate(
             String namespaceName, String workflowId, WorkflowCommands.Terminate command) {
-        Namespace namespace = namespaceLookup.require(namespaceName);
+        Namespace namespace = namespaceService.require(namespaceName);
         if (command != null) {
             PayloadLimits.check(command.details(), "details");
         }
@@ -159,7 +159,7 @@ public class WorkflowService {
 
     public void signal(
             String namespaceName, String workflowId, WorkflowCommands.Signal command) {
-        Namespace namespace = namespaceLookup.require(namespaceName);
+        Namespace namespace = namespaceService.require(namespaceName);
         if (command == null) {
             throw new HistoryException(Code.INVALID_ARGUMENT, "Signal request body is required");
         }
@@ -177,7 +177,7 @@ public class WorkflowService {
 
     public void cancel(
             String namespaceName, String workflowId, WorkflowCommands.Cancel command) {
-        Namespace namespace = namespaceLookup.require(namespaceName);
+        Namespace namespace = namespaceService.require(namespaceName);
         String cause =
                 command == null
                         ? null
@@ -192,7 +192,7 @@ public class WorkflowService {
 
     public QueryWorkflowResult query(
             String namespaceName, String workflowId, WorkflowCommands.Query command) {
-        Namespace namespace = namespaceLookup.require(namespaceName);
+        Namespace namespace = namespaceService.require(namespaceName);
         if (command == null) {
             throw new HistoryException(Code.INVALID_ARGUMENT, "Query request body is required");
         }
@@ -210,7 +210,7 @@ public class WorkflowService {
 
     public UpdateWorkflowResult update(
             String namespaceName, String workflowId, WorkflowCommands.Update command) {
-        Namespace namespace = namespaceLookup.require(namespaceName);
+        Namespace namespace = namespaceService.require(namespaceName);
         if (command == null) {
             throw new HistoryException(Code.INVALID_ARGUMENT, "Update request body is required");
         }

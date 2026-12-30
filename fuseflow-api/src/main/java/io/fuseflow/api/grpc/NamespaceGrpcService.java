@@ -2,8 +2,9 @@ package io.fuseflow.api.grpc;
 
 import io.fuseflow.api.auth.AuthEnforcer;
 import io.fuseflow.api.auth.AuthService;
-import io.fuseflow.api.cluster.ClusterAdminService;
-import io.fuseflow.api.namespace.NamespaceService;
+import io.fuseflow.api.commands.NamespaceCommands;
+import io.fuseflow.api.service.ClusterAdminService;
+import io.fuseflow.api.service.NamespaceService;
 import io.fuseflow.api.service.SearchAttributeService;
 import io.fuseflow.api.service.TaskQueueService;
 import io.fuseflow.contracts.error.HistoryException;
@@ -71,7 +72,7 @@ public class NamespaceGrpcService
             authEnforcer.requireAdmin();
             Namespace created =
                     namespaceService.create(
-                            new NamespaceService.CreateCommand(
+                            new NamespaceCommands.Create(
                                     request.getName(),
                                     request.hasDescription() ? request.getDescription() : null,
                                     request.hasOwnerEmail() ? request.getOwnerEmail() : null,
@@ -145,7 +146,7 @@ public class NamespaceGrpcService
             Namespace updated =
                     namespaceService.update(
                             request.getName(),
-                            new NamespaceService.UpdateCommand(
+                            new NamespaceCommands.Update(
                                     request.hasDescription() ? request.getDescription() : null,
                                     request.hasOwnerEmail() ? request.getOwnerEmail() : null,
                                     request.hasRetentionDays()

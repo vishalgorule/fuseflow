@@ -1,6 +1,7 @@
 package io.fuseflow.api.controller;
 
-import io.fuseflow.api.namespace.NamespaceService;
+import io.fuseflow.api.commands.NamespaceCommands;
+import io.fuseflow.api.service.NamespaceService;
 import io.fuseflow.persistence.spi.model.Namespace;
 
 import org.springframework.http.HttpStatus;
@@ -36,7 +37,7 @@ public class NamespaceController {
                 namespaceService.create(
                         request == null
                                 ? null
-                                : new NamespaceService.CreateCommand(
+                                : new NamespaceCommands.Create(
                                         request.name(),
                                         request.description(),
                                         request.ownerEmail(),
@@ -66,7 +67,7 @@ public class NamespaceController {
                 ns,
                 request == null
                         ? null
-                        : new NamespaceService.UpdateCommand(
+                        : new NamespaceCommands.Update(
                                 request.description(),
                                 request.ownerEmail(),
                                 request.retentionDays(),

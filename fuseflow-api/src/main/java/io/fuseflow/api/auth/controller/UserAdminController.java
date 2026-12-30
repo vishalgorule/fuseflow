@@ -1,4 +1,6 @@
-package io.fuseflow.api.auth;
+package io.fuseflow.api.auth.controller;
+
+import io.fuseflow.api.auth.AuthService;
 
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;

@@ -1,7 +1,7 @@
 package io.fuseflow.api.config;
 
-import io.fuseflow.api.auth.JwtService;
-import io.fuseflow.api.auth.PasswordHasher;
+import io.fuseflow.api.auth.crypto.JwtService;
+import io.fuseflow.api.auth.crypto.PasswordHasher;
 import io.fuseflow.api.client.GrpcHistoryClient;
 import io.fuseflow.api.client.GrpcMatchingClient;
 import io.fuseflow.api.client.HistoryClient;

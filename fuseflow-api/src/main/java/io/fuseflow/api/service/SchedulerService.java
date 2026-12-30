@@ -1,12 +1,11 @@
-package io.fuseflow.api.schedule;
+package io.fuseflow.api.service;
 
-import io.fuseflow.api.support.SystemNamespaces;
+import io.fuseflow.api.helper.SystemNamespaces;
 import io.fuseflow.api.client.HistoryClient;
 import io.fuseflow.contracts.error.HistoryException;
 import io.fuseflow.contracts.error.HistoryException.Code;
 import io.fuseflow.contracts.json.Json;
 import io.fuseflow.contracts.model.StartWorkflowRequest;
-import io.fuseflow.contracts.model.StartWorkflowResult;
 import io.fuseflow.contracts.model.SignalWorkflowRequest;
 import io.fuseflow.persistence.spi.MetadataStore;
 import io.fuseflow.persistence.spi.StoreException;
@@ -32,7 +31,7 @@ import java.util.regex.Pattern;
  * the ScheduleWorkflow system workflow in fuseflow-system.
  */
 @Service
-public class ScheduleManager {
+public class SchedulerService {
 
     private static final Pattern SCHEDULE_ID_PATTERN =
             Pattern.compile("[A-Za-z0-9][A-Za-z0-9._-]{0,127}");
@@ -46,7 +45,7 @@ public class ScheduleManager {
     private final HistoryClient historyClient;
     private final Clock clock;
 
-    public ScheduleManager(
+    public SchedulerService(
             MetadataStore metadataStore, HistoryClient historyClient, Clock clock) {
         this.metadataStore = metadataStore;
         this.historyClient = historyClient;

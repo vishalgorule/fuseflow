@@ -1,4 +1,4 @@
-package io.fuseflow.api.support;
+package io.fuseflow.api.controller.exception;
 
 import io.fuseflow.contracts.error.HistoryException;
 import io.fuseflow.persistence.spi.StoreException;

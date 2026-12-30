@@ -1,4 +1,4 @@
-package io.fuseflow.api.support;
+package io.fuseflow.api.helper;
 
 import io.fuseflow.contracts.error.HistoryException;
 import io.fuseflow.contracts.error.HistoryException.Code;

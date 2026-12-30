@@ -1,5 +1,8 @@
 package io.fuseflow.api.auth;
 
+import io.fuseflow.api.auth.crypto.JwtService;
+import io.fuseflow.api.auth.crypto.PasswordHasher;
+import io.fuseflow.api.auth.crypto.TokenHasher;
 import io.fuseflow.contracts.error.HistoryException;
 import io.fuseflow.contracts.error.HistoryException.Code;
 import io.fuseflow.persistence.spi.MetadataStore;

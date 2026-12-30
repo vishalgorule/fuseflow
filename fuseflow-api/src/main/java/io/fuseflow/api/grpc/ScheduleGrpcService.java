@@ -1,8 +1,8 @@
 package io.fuseflow.api.grpc;
 
 import io.fuseflow.api.auth.AuthEnforcer;
-import io.fuseflow.api.namespace.NamespaceService;
-import io.fuseflow.api.schedule.ScheduleManager;
+import io.fuseflow.api.service.NamespaceService;
+import io.fuseflow.api.service.SchedulerService;
 import io.fuseflow.contracts.json.Json;
 import io.fuseflow.persistence.spi.model.Namespace;
 import io.fuseflow.persistence.spi.model.Schedule;
@@ -24,12 +24,12 @@ import java.util.Map;
 public class ScheduleGrpcService
         extends io.fuseflow.api.v1.ScheduleServiceGrpc.ScheduleServiceImplBase {
 
-    private final ScheduleManager scheduleManager;
+    private final SchedulerService scheduleManager;
     private final NamespaceService namespaceService;
     private final AuthEnforcer authEnforcer;
 
     public ScheduleGrpcService(
-            ScheduleManager scheduleManager,
+            SchedulerService scheduleManager,
             NamespaceService namespaceService,
             AuthEnforcer authEnforcer) {
         this.scheduleManager = scheduleManager;
@@ -43,7 +43,7 @@ public class ScheduleGrpcService
             StreamObserver<io.fuseflow.api.v1.ScheduleResponse> responseObserver) {
         try {
             authEnforcer.requireWrite(request.getNamespace());
-            ScheduleManager.ScheduleView view =
+            SchedulerService.ScheduleView view =
                     scheduleManager.create(
                             request.getNamespace(),
                             request.getScheduleId(),
@@ -71,7 +71,7 @@ public class ScheduleGrpcService
             StreamObserver<io.fuseflow.api.v1.DescribeScheduleResponse> responseObserver) {
         try {
             authEnforcer.requireRead(request.getNamespace());
-            ScheduleManager.ScheduleView view =
+            SchedulerService.ScheduleView view =
                     scheduleManager.describe(
                             request.getNamespace(),
                             request.getScheduleId(),
@@ -209,7 +209,7 @@ public class ScheduleGrpcService
                     request.hasFireTime()
                             ? instant(request.getFireTime())
                             : null;
-            ScheduleManager.TriggerResult result =
+            SchedulerService.TriggerResult result =
                     scheduleManager.trigger(
                             request.getNamespace(),
                             request.getScheduleId(),
@@ -237,7 +237,7 @@ public class ScheduleGrpcService
             StreamObserver<io.fuseflow.api.v1.BackfillScheduleResponse> responseObserver) {
         try {
             authEnforcer.requireWrite(request.getNamespace());
-            ScheduleManager.BackfillResult result =
+            SchedulerService.BackfillResult result =
                     scheduleManager.backfill(
                             request.getNamespace(),
                             request.getScheduleId(),

@@ -1,8 +1,8 @@
 package io.fuseflow.api.service;
 
 import io.fuseflow.api.client.HistoryClient;
-import io.fuseflow.api.support.NamespaceLookup;
-import io.fuseflow.api.support.PayloadLimits;
+import io.fuseflow.api.commands.WorkerCommands;
+import io.fuseflow.api.helper.PayloadLimits;
 import io.fuseflow.contracts.error.HistoryException;
 import io.fuseflow.contracts.error.HistoryException.Code;
 import io.fuseflow.contracts.model.PollActivityTaskRequest;
@@ -26,11 +26,11 @@ public class WorkerService {
     private static final long MAX_POLL_TIMEOUT_MS = 20_000;
 
     private final HistoryClient historyClient;
-    private final NamespaceLookup namespaceLookup;
+    private final NamespaceService namespaceService;
 
-    public WorkerService(HistoryClient historyClient, NamespaceLookup namespaceLookup) {
+    public WorkerService(HistoryClient historyClient, NamespaceService namespaceService) {
         this.historyClient = historyClient;
-        this.namespaceLookup = namespaceLookup;
+        this.namespaceService = namespaceService;
     }
 
     public Optional<PolledWorkflowTask> pollWorkflowTask(
@@ -171,12 +171,12 @@ public class WorkerService {
     }
 
     private Namespace requireNamespace(String namespaceName) {
-        return namespaceLookup.require(namespaceName);
+        return namespaceService.require(namespaceName);
     }
 
     private void requireNamespaceIfPresent(String namespaceName) {
         if (namespaceName != null && !namespaceName.isBlank()) {
-            namespaceLookup.require(namespaceName);
+            namespaceService.require(namespaceName);
         }
     }
 

@@ -1,7 +1,6 @@
 package io.fuseflow.api.service;
 
 import io.fuseflow.api.client.MatchingClient;
-import io.fuseflow.api.support.NamespaceLookup;
 import io.fuseflow.contracts.error.HistoryException;
 import io.fuseflow.contracts.error.HistoryException.Code;
 import io.fuseflow.contracts.json.Json;
@@ -22,26 +21,26 @@ import java.util.Map;
 public class TaskQueueService {
 
     private final MatchingClient matchingClient;
-    private final NamespaceLookup namespaceLookup;
+    private final NamespaceService namespaceService;
 
-    public TaskQueueService(MatchingClient matchingClient, NamespaceLookup namespaceLookup) {
+    public TaskQueueService(MatchingClient matchingClient, NamespaceService namespaceService) {
         this.matchingClient = matchingClient;
-        this.namespaceLookup = namespaceLookup;
+        this.namespaceService = namespaceService;
     }
 
     public List<TaskQueueMetadata> list(String namespaceName) {
-        Namespace namespace = namespaceLookup.require(namespaceName);
+        Namespace namespace = namespaceService.require(namespaceName);
         return matchingClient.listTaskQueues(namespace.namespaceId());
     }
 
     public TaskQueueDescription describe(String namespaceName, String queueName) {
-        Namespace namespace = namespaceLookup.require(namespaceName);
+        Namespace namespace = namespaceService.require(namespaceName);
         return matchingClient.describe(namespace.namespaceId(), queueName);
     }
 
     public TaskQueueMetadata updateRateLimit(
             String namespaceName, String queueName, Map<String, Object> body) {
-        Namespace namespace = namespaceLookup.require(namespaceName);
+        Namespace namespace = namespaceService.require(namespaceName);
         Integer rateLimit = null;
         if (body != null) {
             String key =
@@ -62,13 +61,13 @@ public class TaskQueueService {
     }
 
     public TaskQueueMetadata getVersioningRules(String namespaceName, String queueName) {
-        Namespace namespace = namespaceLookup.require(namespaceName);
+        Namespace namespace = namespaceService.require(namespaceName);
         return requireQueue(namespace, queueName);
     }
 
     public TaskQueueMetadata updateVersioningRules(
             String namespaceName, String queueName, Map<String, Object> body) {
-        Namespace namespace = namespaceLookup.require(namespaceName);
+        Namespace namespace = namespaceService.require(namespaceName);
         try {
             if (body != null) {
                 io.fuseflow.contracts.model.WorkerVersioningRules.fromMap(body);
