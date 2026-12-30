@@ -8,6 +8,7 @@ fuseflow:
   internal-worker:
     endpoint: ${FUSEFLOW_ENDPOINT:localhost:9090}
     identity: ${FUSEFLOW_INTERNAL_WORKER_IDENTITY:}
+    api-key: ${FUSEFLOW_API_KEY:}
     runtime-enabled: ${FUSEFLOW_INTERNAL_WORKER_RUNTIME_ENABLED:true}
     bootstrap-enabled: ${FUSEFLOW_INTERNAL_WORKER_BOOTSTRAP_ENABLED:true}
     rebalance:
@@ -40,4 +41,4 @@ management:
           include: livenessState
         readiness:
           additional-path: server:/readyz
-          include: readinessState
+          include: readinessState,worker

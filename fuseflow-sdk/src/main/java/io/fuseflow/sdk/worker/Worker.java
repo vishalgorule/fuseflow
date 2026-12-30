@@ -97,6 +97,7 @@ public final class Worker implements AutoCloseable {
     private ManagedChannel ownedChannel;
     private WorkflowServiceGrpc.WorkflowServiceBlockingStub stub;
     private int partitionCount = 1;
+    private boolean pollersStarted;
     private volatile boolean running;
     private boolean started;
 
@@ -165,6 +166,25 @@ public final class Worker implements AutoCloseable {
                             MetadataUtils.newAttachHeadersInterceptor(metadata));
         }
         DescribeTaskQueueResponse description = describeQueue();
+        validateVersioningRules(description);
+        this.workflowPool =
+                Executors.newFixedThreadPool(
+                        maxWorkflowTaskConcurrency, daemonFactory("fuseflow-worker-wf-"));
+        this.activityPool =
+                Executors.newFixedThreadPool(
+                        maxActivityConcurrency, daemonFactory("fuseflow-worker-act-"));
+        running = true;
+        started = true;
+        if (description.getPartitionCount() > 0) {
+            startPollers(description.getPartitionCount());
+        } else {
+            // The namespace or queue may not exist yet. Wait for real queue metadata so each
+            // poller uses the queue's partition count instead of a single fallback partition.
+            pollers.submit(this::resolveQueueAndStartPollers);
+        }
+    }
+
+    private void validateVersioningRules(DescribeTaskQueueResponse description) {
         try {
             WorkerVersioningRules rules =
                     WorkerVersioningRules.parse(
@@ -178,15 +198,33 @@ public final class Worker implements AutoCloseable {
         } catch (IllegalArgumentException e) {
             throw new IllegalStateException("Stored versioning rules are invalid", e);
         }
-        this.partitionCount = Math.max(1, description.getPartitionCount());
-        this.workflowPool =
-                Executors.newFixedThreadPool(
-                        maxWorkflowTaskConcurrency, daemonFactory("fuseflow-worker-wf-"));
-        this.activityPool =
-                Executors.newFixedThreadPool(
-                        maxActivityConcurrency, daemonFactory("fuseflow-worker-act-"));
-        running = true;
-        started = true;
+    }
+
+    private void resolveQueueAndStartPollers() {
+        while (running && !pollersStarted) {
+            try {
+                DescribeTaskQueueResponse description = describeQueue();
+                if (description.getPartitionCount() > 0) {
+                    validateVersioningRules(description);
+                    startPollers(description.getPartitionCount());
+                    return;
+                }
+            } catch (RuntimeException e) {
+                if (!running) {
+                    return;
+                }
+                log.log(Level.WARNING, "Task queue description failed", e);
+            }
+            sleepQuietly(200);
+        }
+    }
+
+    private synchronized void startPollers(int partitions) {
+        if (!running || pollersStarted) {
+            return;
+        }
+        this.partitionCount = Math.max(1, partitions);
+        this.pollersStarted = true;
         int workflowPollers = Math.max(1, partitionCount);
         for (int partition = 0; partition < workflowPollers; partition++) {
             int pinnedPartition = partition;

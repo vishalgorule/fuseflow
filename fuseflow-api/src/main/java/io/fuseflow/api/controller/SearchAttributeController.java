@@ -31,7 +31,7 @@ public class SearchAttributeController {
 
     @PostMapping
     public Map<String, Object> register(
-            @PathVariable String ns, @RequestBody RegisterSearchAttributeBody body) {
+            @PathVariable("ns") String ns, @RequestBody RegisterSearchAttributeBody body) {
         SearchAttribute saved =
                 searchAttributeService.register(
                         ns,
@@ -41,7 +41,7 @@ public class SearchAttributeController {
     }
 
     @GetMapping
-    public Map<String, Object> list(@PathVariable String ns) {
+    public Map<String, Object> list(@PathVariable("ns") String ns) {
         List<Map<String, Object>> attributes = new ArrayList<>();
         for (SearchAttribute attribute : searchAttributeService.list(ns)) {
             attributes.add(
@@ -56,7 +56,7 @@ public class SearchAttributeController {
     }
 
     @DeleteMapping("/{name}")
-    public Map<String, Object> remove(@PathVariable String ns, @PathVariable String name) {
+    public Map<String, Object> remove(@PathVariable("ns") String ns, @PathVariable("name") String name) {
         searchAttributeService.remove(ns, name);
         return Map.of();
     }

@@ -7,6 +7,7 @@ import io.fuseflow.history.gateway.GrpcMatchingStub;
 import io.fuseflow.persistence.archival.S3ArchivalConfig;
 import io.fuseflow.persistence.archival.S3ArchivalStore;
 import io.fuseflow.persistence.migration.PersistenceMigrations;
+import io.fuseflow.persistence.migration.SchemaReadiness;
 import io.fuseflow.persistence.postgres.PostgresExecutionStore;
 import io.fuseflow.persistence.postgres.PostgresMetadataStore;
 import io.fuseflow.persistence.postgres.PostgresVisibilityStore;
@@ -31,6 +32,8 @@ import io.grpc.inprocess.InProcessChannelBuilder;
 import io.grpc.netty.shaded.io.grpc.netty.NettyChannelBuilder;
 
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.health.contributor.Health;
+import org.springframework.boot.health.contributor.HealthIndicator;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
@@ -52,6 +55,24 @@ public class HistoryConfiguration {
     @Bean
     public Clock clock() {
         return Clock.systemUTC();
+    }
+
+    @Bean
+    public HealthIndicator schemaHealthIndicator(DataSource dataSource, HistoryRuntime historyRuntime) {
+        return () -> {
+            boolean schemaReady = SchemaReadiness.isReady(dataSource);
+            boolean runtimeReady = historyRuntime.isStarted();
+            if (schemaReady && runtimeReady) {
+                return Health.up()
+                        .withDetail("schemaVersion", SchemaReadiness.EXPECTED_SCHEMA_VERSION)
+                        .withDetail("runtime", "started")
+                        .build();
+            }
+            return Health.down()
+                    .withDetail("schemaReady", schemaReady)
+                    .withDetail("runtimeReady", runtimeReady)
+                    .build();
+        };
     }
 
     @Bean

@@ -14,14 +14,17 @@ public class AdminBootstrap implements ApplicationRunner {
     private final AuthService authService;
     private final String username;
     private final String password;
+    private final String internalApiKey;
 
     public AdminBootstrap(
             AuthService authService,
             @Value("${fuseflow.auth.bootstrap-admin-username:}") String username,
-            @Value("${fuseflow.auth.bootstrap-admin-password:}") String password) {
+            @Value("${fuseflow.auth.bootstrap-admin-password:}") String password,
+            @Value("${fuseflow.auth.bootstrap-internal-api-key:}") String internalApiKey) {
         this.authService = authService;
         this.username = username;
         this.password = password;
+        this.internalApiKey = internalApiKey;
     }
 
     @Override
@@ -30,5 +33,6 @@ public class AdminBootstrap implements ApplicationRunner {
             return;
         }
         authService.ensureBootstrapAdmin(username, password);
+        authService.ensureBootstrapApiKey(internalApiKey);
     }
 }

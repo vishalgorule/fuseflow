@@ -1,0 +1,71 @@
+apiVersion: networking.istio.io/v1
+kind: DestinationRule
+metadata:
+  name: fuseflow-api
+  namespace: fuseflow
+spec:
+  host: fuseflow-api.fuseflow.svc.cluster.local
+  trafficPolicy:
+    connectionPool:
+      tcp:
+        maxConnections: 200
+        connectTimeout: 5s
+        idleTimeout: 300s
+      http:
+        http2MaxRequests: 1000
+        maxRequestsPerConnection: 0
+        maxRetries: 3
+        idleTimeout: 300s
+    outlierDetection:
+      consecutive5xxErrors: 5
+      interval: 10s
+      baseEjectionTime: 30s
+      maxEjectionPercent: 50
+---
+apiVersion: networking.istio.io/v1
+kind: DestinationRule
+metadata:
+  name: fuseflow-history
+  namespace: fuseflow
+spec:
+  host: fuseflow-history.fuseflow.svc.cluster.local
+  trafficPolicy:
+    connectionPool:
+      tcp:
+        maxConnections: 200
+        connectTimeout: 5s
+        idleTimeout: 300s
+      http:
+        http2MaxRequests: 1000
+        maxRequestsPerConnection: 0
+        maxRetries: 3
+        idleTimeout: 300s
+    outlierDetection:
+      consecutive5xxErrors: 5
+      interval: 10s
+      baseEjectionTime: 30s
+      maxEjectionPercent: 50
+---
+apiVersion: networking.istio.io/v1
+kind: DestinationRule
+metadata:
+  name: fuseflow-matching
+  namespace: fuseflow
+spec:
+  host: fuseflow-matching.fuseflow.svc.cluster.local
+  trafficPolicy:
+    connectionPool:
+      tcp:
+        maxConnections: 200
+        connectTimeout: 5s
+        idleTimeout: 300s
+      http:
+        http2MaxRequests: 1000
+        maxRequestsPerConnection: 0
+        maxRetries: 3
+        idleTimeout: 300s
+    outlierDetection:
+      consecutive5xxErrors: 5
+      interval: 10s
+      baseEjectionTime: 30s
+      maxEjectionPercent: 50

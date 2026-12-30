@@ -55,13 +55,13 @@ public class NamespaceController {
     }
 
     @GetMapping("/{ns}")
-    public Namespace describe(@PathVariable String ns) {
+    public Namespace describe(@PathVariable("ns") String ns) {
         return namespaceService.get(ns);
     }
 
     @PatchMapping("/{ns}")
     public Namespace update(
-            @PathVariable String ns, @RequestBody UpdateNamespaceRequest request) {
+            @PathVariable("ns") String ns, @RequestBody UpdateNamespaceRequest request) {
         return namespaceService.update(
                 ns,
                 request == null
@@ -78,14 +78,14 @@ public class NamespaceController {
     }
 
     @PostMapping("/{ns}/deprecate")
-    public Namespace deprecate(@PathVariable String ns) {
+    public Namespace deprecate(@PathVariable("ns") String ns) {
         return namespaceService.deprecate(ns);
     }
 
     @DeleteMapping("/{ns}")
     public ResponseEntity<Void> delete(
-            @PathVariable String ns,
-            @RequestParam(required = false, defaultValue = "false") boolean force) {
+            @PathVariable("ns") String ns,
+            @RequestParam(value = "force", required = false, defaultValue = "false") boolean force) {
         namespaceService.delete(ns, force);
         return ResponseEntity.noContent().build();
     }

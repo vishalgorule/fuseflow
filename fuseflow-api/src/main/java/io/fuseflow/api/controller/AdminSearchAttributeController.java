@@ -31,7 +31,7 @@ public class AdminSearchAttributeController {
 
     @PutMapping("/{name}")
     public Map<String, Object> register(
-            @PathVariable String name, @RequestBody Map<String, Object> body) {
+            @PathVariable("name") String name, @RequestBody Map<String, Object> body) {
         Object type = body == null ? null : body.get("type");
         SearchAttribute saved =
                 searchAttributeService.register(
@@ -55,7 +55,7 @@ public class AdminSearchAttributeController {
     }
 
     @DeleteMapping("/{name}")
-    public Map<String, Object> remove(@PathVariable String name) {
+    public Map<String, Object> remove(@PathVariable("name") String name) {
         searchAttributeService.remove(null, name);
         return Map.of();
     }

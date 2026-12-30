@@ -3,6 +3,7 @@ package io.fuseflow.history.engine;
 import io.fuseflow.contracts.error.HistoryException;
 import io.fuseflow.contracts.error.HistoryException.Code;
 import io.fuseflow.contracts.matching.MatchingStub;
+import io.fuseflow.contracts.matching.MatchingTask;
 import io.fuseflow.contracts.model.PollActivityTaskRequest;
 import io.fuseflow.contracts.model.QueryWorkflowResult;
 import io.fuseflow.contracts.model.SignalWorkflowRequest;
@@ -385,6 +386,54 @@ public final class HistoryEngine {
     public void terminateWorkflow(
             UUID namespaceId, String workflowId, UUID runId, String reason, Object details, String identity) {
         workflowTerminator.terminate(namespaceId, workflowId, runId, reason, details, identity);
+    }
+
+    public int shardIdFor(UUID namespaceId, String workflowId) {
+        return support.shardIdFor(namespaceId, workflowId);
+    }
+
+    public int shardForTaskToken(String taskToken) {
+        TaskToken token = TaskToken.decode(taskToken);
+        return support.shardIdFor(token.namespaceId(), token.workflowId());
+    }
+
+    /**
+     * Returns the live peer address of the active shard owner when another node owns the shard.
+     */
+    public Optional<String> remoteShardOwnerAddress(int shardId) {
+        String ownerId = support.remoteOwnerId(shardId);
+        if (ownerId == null) {
+            return Optional.empty();
+        }
+        for (ServiceNode node :
+                support.metadataStore().listLiveNodes(clock.instant().minusSeconds(60))) {
+            if (node.role() == ServiceNode.NodeRole.HISTORY && node.nodeId().equals(ownerId)) {
+                return Optional.of(node.address());
+            }
+        }
+        return Optional.empty();
+    }
+
+    public List<String> liveHistoryPeerAddresses() {
+        List<String> result = new ArrayList<>();
+        for (ServiceNode node :
+                support.metadataStore().listLiveNodes(clock.instant().minusSeconds(60))) {
+            if (node.role() == ServiceNode.NodeRole.HISTORY
+                    && !node.nodeId().equals(nodeId())) {
+                result.add(node.address());
+            }
+        }
+        return result;
+    }
+
+    public Optional<PolledWorkflowTask> acceptPolledWorkflowTask(
+            MatchingTask task, PollWorkflowTaskRequest request) {
+        return workflowTasks.handlePolled(task, request);
+    }
+
+    public Optional<PolledActivityTask> acceptPolledActivityTask(
+            MatchingTask task, PollActivityTaskRequest request) {
+        return activityTasks.handlePolled(task, request);
     }
 
     public Optional<PolledWorkflowTask> pollWorkflowTask(

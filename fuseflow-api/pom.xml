@@ -89,12 +89,10 @@
         <dependency>
             <groupId>io.fuseflow</groupId>
             <artifactId>fuseflow-history</artifactId>
-            <scope>test</scope>
         </dependency>
         <dependency>
             <groupId>io.fuseflow</groupId>
             <artifactId>fuseflow-matching</artifactId>
-            <scope>test</scope>
         </dependency>
     </dependencies>
 

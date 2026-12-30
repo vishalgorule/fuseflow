@@ -18,7 +18,26 @@ public final class PersistenceMigrations {
      * Applies all pending migrations.
      */
     public static void migrate(DataSource dataSource) {
-        Flyway.configure().dataSource(dataSource).locations(MIGRATION_LOCATION).load().migrate();
+        int retries = connectRetries();
+        Flyway.configure()
+                .dataSource(dataSource)
+                .locations(MIGRATION_LOCATION)
+                .connectRetries(retries)
+                .connectRetriesInterval(2)
+                .load()
+                .migrate();
+    }
+
+    private static int connectRetries() {
+        String value = System.getenv("FUSEFLOW_DB_CONNECT_RETRIES");
+        if (value == null || value.isBlank()) {
+            return 10;
+        }
+        try {
+            return Math.max(0, Integer.parseInt(value.trim()));
+        } catch (NumberFormatException e) {
+            return 10;
+        }
     }
 
     /**

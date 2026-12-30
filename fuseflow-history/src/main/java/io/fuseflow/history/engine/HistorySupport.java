@@ -17,6 +17,7 @@ import io.fuseflow.persistence.spi.model.ExecutionUpdateResult;
 import io.fuseflow.contracts.model.HistoryEvent;
 import io.fuseflow.contracts.matching.MatchingTask;
 import io.fuseflow.contracts.matching.MatchingTask.MatchingTaskKind;
+import io.fuseflow.persistence.spi.model.ShardState;
 import io.fuseflow.persistence.spi.model.ShardTask;
 import io.fuseflow.persistence.spi.model.ShardTask.ShardTaskKind;
 
@@ -169,6 +170,23 @@ final class HistorySupport {
 
     long ensureOwned(int shardId) {
         return shards.ensureOwned(shardId);
+    }
+
+    /**
+     * Returns the current active owner node id when the shard is owned by a peer node.
+     */
+    String remoteOwnerId(int shardId) {
+        ShardState state = executionStore.getShardState(shardId);
+        if (state == null
+                || state.ownerId() == null
+                || state.ownerId().equals(shards.nodeId())) {
+            return null;
+        }
+        if (state.leaseExpiresAt() != null
+                && !state.leaseExpiresAt().isAfter(clock.instant())) {
+            return null;
+        }
+        return state.ownerId();
     }
 
     UUID resolveRunId(int shardId, UUID namespaceId, String workflowId, UUID runId) {

@@ -17,8 +17,10 @@ import io.fuseflow.internal.v1.InternalCallResponse;
 import io.fuseflow.sdk.replay.JsonSupport;
 
 import io.grpc.ManagedChannel;
+import io.grpc.Metadata;
 import io.grpc.Status;
 import io.grpc.StatusRuntimeException;
+import io.grpc.stub.MetadataUtils;
 import io.grpc.inprocess.InProcessChannelBuilder;
 import io.grpc.netty.shaded.io.grpc.netty.NettyChannelBuilder;
 
@@ -36,28 +38,50 @@ public final class InternalWorkerClient implements AutoCloseable {
     private static final long RPC_DEADLINE_SECONDS = 15;
 
     private final ManagedChannel channel;
+    private final String apiKey;
     private final WorkflowServiceGrpc.WorkflowServiceBlockingStub stub;
     private final InternalApiServiceGrpc.InternalApiServiceBlockingStub internalStub;
 
-    private InternalWorkerClient(ManagedChannel channel) {
+    private static final Metadata.Key<String> AUTHORIZATION =
+            Metadata.Key.of("authorization", Metadata.ASCII_STRING_MARSHALLER);
+
+    private InternalWorkerClient(ManagedChannel channel, String apiKey) {
         this.channel = channel;
-        this.stub = WorkflowServiceGrpc.newBlockingStub(channel);
+        this.apiKey = apiKey == null ? "" : apiKey.trim();
+        WorkflowServiceGrpc.WorkflowServiceBlockingStub workflowStub =
+                WorkflowServiceGrpc.newBlockingStub(channel);
+        if (apiKey != null && !apiKey.isBlank()) {
+            Metadata headers = new Metadata();
+            headers.put(AUTHORIZATION, "Bearer " + apiKey.trim());
+            workflowStub =
+                    workflowStub.withInterceptors(
+                            MetadataUtils.newAttachHeadersInterceptor(headers));
+        }
+        this.stub = workflowStub;
         this.internalStub = InternalApiServiceGrpc.newBlockingStub(channel);
     }
 
     public static InternalWorkerClient connect(String endpoint) {
+        return connect(endpoint, "");
+    }
+
+    public static InternalWorkerClient connect(String endpoint, String apiKey) {
         ManagedChannel channel = NettyChannelBuilder.forTarget(endpoint).usePlaintext().build();
-        return new InternalWorkerClient(channel);
+        return new InternalWorkerClient(channel, apiKey);
     }
 
     public static InternalWorkerClient inProcess(String serverName) {
         ManagedChannel channel =
                 InProcessChannelBuilder.forName(serverName).directExecutor().build();
-        return new InternalWorkerClient(channel);
+        return new InternalWorkerClient(channel, "");
     }
 
     public ManagedChannel channel() {
         return channel;
+    }
+
+    public String apiKey() {
+        return apiKey;
     }
 
     public StartWorkflowExecutionResponse startWorkflow(

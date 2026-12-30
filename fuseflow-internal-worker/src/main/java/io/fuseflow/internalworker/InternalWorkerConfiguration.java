@@ -9,6 +9,8 @@ import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.ApplicationRunner;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.boot.health.contributor.Health;
+import org.springframework.boot.health.contributor.HealthIndicator;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.annotation.Order;
@@ -27,14 +29,29 @@ public class InternalWorkerConfiguration {
         return Clock.systemUTC();
     }
 
+    @Bean
+    public HealthIndicator workerHealthIndicator(
+            org.springframework.beans.factory.ObjectProvider<InternalWorkerRuntime> runtime) {
+        return () -> {
+            InternalWorkerRuntime worker = runtime.getIfAvailable();
+            if (worker == null) {
+                return Health.up().withDetail("worker", "disabled").build();
+            }
+            return worker.isStarted()
+                    ? Health.up().withDetail("worker", "started").build()
+                    : Health.down().withDetail("worker", "stopped").build();
+        };
+    }
+
     @Bean(destroyMethod = "close")
     public InternalWorkerClient internalWorkerClient(
             @Value("${fuseflow.internal-worker.endpoint:localhost:9090}") String endpoint,
-            @Value("${fuseflow.internal-worker.inprocess-name:}") String inprocessName) {
+            @Value("${fuseflow.internal-worker.inprocess-name:}") String inprocessName,
+            @Value("${fuseflow.internal-worker.api-key:}") String apiKey) {
         if (inprocessName != null && !inprocessName.isBlank()) {
             return InternalWorkerClient.inProcess(inprocessName.trim());
         }
-        return InternalWorkerClient.connect(endpoint);
+        return InternalWorkerClient.connect(endpoint, apiKey);
     }
 
     @Bean(destroyMethod = "close")

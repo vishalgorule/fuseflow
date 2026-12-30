@@ -360,6 +360,28 @@ public class AuthService {
         }
     }
 
+    public void ensureBootstrapApiKey(String rawKey) {
+        if (rawKey == null || rawKey.isBlank()) {
+            return;
+        }
+        String key = rawKey.trim();
+        if (!key.startsWith("fsk_")) {
+            throw new IllegalStateException("Bootstrap internal API key must start with fsk_");
+        }
+        String hash = TokenHasher.sha256Hex(key);
+        if (metadataStore.getApiKeyByHash(hash) != null) {
+            return;
+        }
+        try {
+            Instant now = clock.instant();
+            metadataStore.createApiKey(
+                    new ApiKeyRecord(
+                            UUID.randomUUID(), hash, null, "admin", now, null, null));
+        } catch (StoreException.AlreadyExists ignored) {
+            // Concurrent replicas may create the bootstrap key at the same time.
+        }
+    }
+
     public boolean authEnabled() {
         return authEnabled;
     }

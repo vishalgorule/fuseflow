@@ -42,7 +42,7 @@ public class UserAdminController {
 
     @PatchMapping("/{username}")
     public AuthService.UserView update(
-            @PathVariable String username, @RequestBody Map<String, Object> body) {
+            @PathVariable("username") String username, @RequestBody Map<String, Object> body) {
         return authService.updateUser(
                 username,
                 stringValue(body, "password"),
@@ -54,7 +54,7 @@ public class UserAdminController {
     }
 
     @DeleteMapping("/{username}")
-    public AuthService.UserView disable(@PathVariable String username) {
+    public AuthService.UserView disable(@PathVariable("username") String username) {
         return authService.disableUser(username);
     }
 

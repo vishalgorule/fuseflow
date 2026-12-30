@@ -6,8 +6,10 @@ Distributed workflow orchestration platform. The architecture plan is in
 M1 (storage SPI and Postgres reference backend), M2 (API service, history core, and
 workflow tasks), M3 (matching service, real workers, retries, sticky execution),
 M4 (full workflow features), M5 (schedules, internal worker, retention, archival,
-and rebalancing), M6 (worker versioning, operations API, and auth), and M7 (multi-group
-shard routing, online shard moves, capacity limits, and cluster presets) are complete.
+and rebalancing), M6 (worker versioning, operations API, and auth), M7 (multi-group
+shard routing, online shard moves, capacity limits, and cluster presets), and M8
+(containers, Compose, Helm, Istio mesh, and kind checks) are complete. The M8 dashboard
+is deferred and is not included in Compose or enabled in the Helm chart.
 `fuseflow-matching` owns task queue partitions, leases,
 durable backlog, long poll, dispatch leases, rate limits, backlog caps, and no-poller
 alerts. `fuseflow-history` runs workflow and activity lifecycles, server-side retries,
@@ -27,20 +29,14 @@ them over gRPC.
 
 - Java 25
 - Docker with Docker Compose
-- Node 24 and npm (for the dashboard)
+- `kind`, `kubectl`, `helm`, and `openssl` for the local Kubernetes and Istio checks
+- Node 24 and npm when working on `fuseflow-dashboard` (deferred)
 
 ## Quick start
 
 ```bash
 ./mvnw verify                 # build, unit tests, Flyway migration test
-
-cd fuseflow-dashboard
-npm ci
-npm run build
-npm test
-cd ..
-
-docker compose up --build     # Postgres 16, migrations, history, matching, API, internal worker
+docker compose --profile core up --build -d
 ```
 
 Check the API after Compose starts it:
@@ -51,8 +47,14 @@ curl http://localhost:8081/readyz
 docker compose logs api
 ```
 
-The API listens on `http://localhost:8080`. The API health endpoints are on port 8081.
-Inside Compose, history and matching listen on gRPC port 9090 and health port 8081.
+The `core` profile starts Postgres 16, the migration job, history, matching, API, and the
+internal worker. The API listens on `http://localhost:8080`. The API health endpoints are on
+port 8081. Inside Compose, history and matching listen on gRPC port 9090 and health port 8081.
+Compose has auth enabled by default. Log in as `admin` / `change-me`, or use the bootstrap
+internal API key for workers. Change the defaults in `.env` before any shared use.
+
+Add the example worker with `docker compose --profile core --profile with-worker up -d` or
+use the single-JVM development profile with `docker compose --profile dev up -d`.
 
 ## Run end to end
 
@@ -116,11 +118,13 @@ The services call each other through gRPC. See
 | Service | Image / build | Purpose |
 |---------|---------------|---------|
 | `postgres` | `postgres:16` | Database `fuseflow_metadata` on port 5432 |
-| `migrate` | `flyway/flyway:11` | Applies `fuseflow-persistence/src/main/resources/db/migration`, then exits |
+| `migrate` | `Dockerfile.migrate` | Applies `fuseflow-persistence/src/main/resources/db/migration`, then exits |
 | `history` | `Dockerfile.history` | Owns history shards and runs workflow state machines |
 | `matching` | `Dockerfile.matching` | Owns task queue partitions and dispatch |
 | `api` | `Dockerfile.api` | REST and gRPC API for clients, workers, and dashboard |
 | `internal-worker` | `Dockerfile.internal-worker` | Runs schedule and rebalance system workflows in `fuseflow-system` |
+| `worker` (`with-worker`) | `Dockerfile.example` | Optional SDK example worker |
+| `dev` (`dev`) | `Dockerfile.api` | Single-JVM API, history, and matching for development; auth off |
 
 Local defaults: user `fuseflow`, password `fuseflow`. Copy `.env.example` to `.env` to
 override them. Do not commit `.env`.
@@ -132,6 +136,53 @@ S3-compatible store; namespace history and visibility archival flags then copy r
 before retention deletes them. `FUSEFLOW_HISTORY_RETENTION_OVERRIDE` shortens retention
 for local tests. If archival fails, deletion is postponed and retried, and an alert is
 logged after `FUSEFLOW_HISTORY_ARCHIVE_ALERT_WINDOW`.
+
+## Kubernetes and Istio (local)
+
+The local Kubernetes path creates a three-node `kind` cluster with Istio, builds the five
+service images, installs the Helm chart, and applies STRICT mTLS, default-deny
+AuthorizationPolicies, and ingress routes:
+
+```bash
+./scripts/kind-up.sh                 # create cluster, install Istio and FuseFlow
+./scripts/kind-test.sh --all         # smoke, mesh, rolling, failure, load
+./scripts/kind-test.sh --mixed       # mixed workload with the example worker
+./scripts/kind-down.sh               # delete the kind cluster
+```
+
+The chart is in `deploy/helm/fuseflow`; local values are in `deploy/values-local-k8s.yaml`.
+The chart has `dashboard.enabled: false` because the dashboard is deferred. The local values
+use small CPU and memory settings for a laptop. Tune them for real clusters and see
+[`docs/10-risks-and-limits.md`](docs/10-risks-and-limits.md) for limits and measured local
+results. Deployment details are in
+[`docs/13-containers-kubernetes-istio.md`](docs/13-containers-kubernetes-istio.md).
+
+## Limits
+
+- The dashboard is deferred in M8. It is not in Compose and the Helm chart has it disabled.
+- Local Compose runs one replica of each service. Local kind uses small CPU limits, one
+  Postgres pod, and `metrics-server`; `scripts/kind-test.sh --hpa` checks CPU HPA scaling.
+- Local kind load and mixed results are smoke measurements on one laptop, not production
+  capacity. Timings change a lot with host CPU load. See
+  [`docs/10-risks-and-limits.md`](docs/10-risks-and-limits.md#m8-measured-results-local).
+- Staging chaos, DR restore, three-zone failover, rolling under heavy load, and the 50,000
+  transitions/s target are still open. The v1 tag waits for the commit.
+
+## M8 status (2026-12-30)
+
+Local M8 work is complete except the dashboard and flow F18. Local checks passed:
+Compose end-to-end, full kind `--all` (smoke, mesh, rolling, failure, load, mixed), and
+`--hpa` with metrics-server. Local fixes included: deterministic M6 rate-limit test,
+restored Compose services, Hikari pool limit 5, worker queue-partition startup fix, and
+the `--hpa` wait fix.
+
+Still open for future work:
+
+- Dashboard and flow F18 are deferred.
+- Staging checks are not run: chaos C1-C17, DR restore, three-zone failover, rolling
+  upgrade under heavy load, 50,000 transitions/s, and staging profile deployment.
+- The v1 tag waits for the commit.
+- Tune PDB drain and resource limits on staging.
 
 ## Modules
 
@@ -145,7 +196,7 @@ logged after `FUSEFLOW_HISTORY_ARCHIVE_ALERT_WINDOW`.
 | `fuseflow-internal-worker` | service | Runs system workflows in `fuseflow-system` (M5) |
 | `fuseflow-example` | example | Order workflow and worker for local end-to-end runs |
 | `fuseflow-sdk` | library | Java SDK: annotations, replay, worker loops (M2) |
-| `fuseflow-dashboard` | React app | Browser console (M8) |
+| `fuseflow-dashboard` | React app | Browser console (M8, deferred) |
 
 ## Migrations
 

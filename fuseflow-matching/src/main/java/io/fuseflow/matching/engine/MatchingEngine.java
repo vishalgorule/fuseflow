@@ -307,6 +307,41 @@ public final class MatchingEngine implements MatchingStub {
         return metadataStore;
     }
 
+    /**
+     * Returns the live peer address that owns the queue anchor partition. This node claims the
+     * anchor when it is free, so all queue calls for one task queue go to one matching node.
+     */
+    public Optional<String> remoteQueueOwnerAddress(UUID namespaceId, String queueName) {
+        String anchor = normalPartitionKey(0);
+        try {
+            ownership.ensureOwned(namespaceId, queueName, anchor);
+            return Optional.empty();
+        } catch (RuntimeException e) {
+            if (!(e instanceof StoreException.Conflict)
+                    && !(e instanceof StoreException.ResourceExhausted)) {
+                throw e;
+            }
+        }
+        Partition current = taskStore.getPartition(namespaceId, queueName, anchor);
+        if (current == null
+                || current.ownerId() == null
+                || current.ownerId().equals(nodeId())
+                || (current.leaseExpiresAt() != null
+                        && !current.leaseExpiresAt().isAfter(clock.instant()))) {
+            return Optional.empty();
+        }
+        return liveNodeAddress(ServiceNode.NodeRole.MATCHING, current.ownerId());
+    }
+
+    private Optional<String> liveNodeAddress(ServiceNode.NodeRole role, String peerNodeId) {
+        for (ServiceNode node : metadataStore.listLiveNodes(clock.instant().minusSeconds(60))) {
+            if (node.role() == role && node.nodeId().equals(peerNodeId)) {
+                return Optional.of(node.address());
+            }
+        }
+        return Optional.empty();
+    }
+
     PartitionOwnership ownership() {
         return ownership;
     }
@@ -728,8 +763,49 @@ public final class MatchingEngine implements MatchingStub {
      * Scans partition ownership rows and claims free or expired partitions within capacity.
      */
     public int claimExpiredPartitions(int maxClaims) {
-        return ownership.claimExpired(
-                taskStore.listAllPartitions(), clock.instant(), maxClaims);
+        if (maxClaims < 1) {
+            return 0;
+        }
+        Instant now = clock.instant();
+        Map<String, Boolean> anchorOwned = new java.util.HashMap<>();
+        int claimed = 0;
+        for (Partition partition : taskStore.listAllPartitions()) {
+            if (claimed >= maxClaims) {
+                break;
+            }
+            boolean free = partition.ownerId() == null;
+            boolean expired =
+                    partition.leaseExpiresAt() != null
+                            && !partition.leaseExpiresAt().isAfter(now);
+            if (!free && !expired) {
+                continue;
+            }
+            String anchorKey = partition.namespaceId() + "|" + partition.queueName();
+            boolean ownsAnchor =
+                    anchorOwned.computeIfAbsent(
+                            anchorKey,
+                            ignored -> ownsQueueAnchor(partition.namespaceId(), partition.queueName()));
+            if (!ownsAnchor) {
+                continue;
+            }
+            try {
+                ownership.ensureOwned(
+                        partition.namespaceId(), partition.queueName(), partition.partitionKey());
+                claimed++;
+            } catch (RuntimeException ignored) {
+                // Another node owns the partition or the node is at capacity.
+            }
+        }
+        return claimed;
+    }
+
+    private boolean ownsQueueAnchor(UUID namespaceId, String queueName) {
+        try {
+            ownership.ensureOwned(namespaceId, queueName, normalPartitionKey(0));
+            return true;
+        } catch (RuntimeException e) {
+            return false;
+        }
     }
 
     int ownedPartitionCount() {

@@ -5,7 +5,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 RUN_DIR="$ROOT/.run"
-WORKER_JAR="$ROOT/fuseflow-example/target/fuseflow-example-0.0.1-SNAPSHOT.jar"
+WORKER_JAR="$ROOT/fuseflow-example/target/fuseflow-example.jar"
 BASE="${FUSEFLOW_API_URL:-http://localhost:8080}"
 NS="${FUSEFLOW_NAMESPACE:-orders}"
 QUEUE="${FUSEFLOW_TASK_QUEUE:-orders}"
@@ -74,13 +74,17 @@ http_request() {
     local path="$2"
     local body="${3:-}"
     local code
+    local auth_header=()
+    if [[ -n "${AUTH_TOKEN:-}" ]]; then
+        auth_header=(-H "Authorization: Bearer $AUTH_TOKEN")
+    fi
     if [[ -n "$body" ]]; then
         code="$(curl -sS -o "$TMP_BODY" -w "%{http_code}" \
-            -H "Content-Type: application/json" -X "$method" -d "$body" \
-            "$BASE$path" 2>/dev/null || true)"
+            -H "Content-Type: application/json" ${auth_header[@]+"${auth_header[@]}"} \
+            -X "$method" -d "$body" "$BASE$path" 2>/dev/null || true)"
     else
-        code="$(curl -sS -o "$TMP_BODY" -w "%{http_code}" -X "$method" \
-            "$BASE$path" 2>/dev/null || true)"
+        code="$(curl -sS -o "$TMP_BODY" -w "%{http_code}" ${auth_header[@]+"${auth_header[@]}"} \
+            -X "$method" "$BASE$path" 2>/dev/null || true)"
     fi
     if [[ -z "$code" ]]; then
         code="000"
@@ -124,10 +128,10 @@ wait_for_query() {
 if [[ "$DOCKER" == "1" ]]; then
     if [[ "$BUILD" == "1" ]]; then
         echo "==> Starting Docker Compose services with image build"
-        docker compose -f "$ROOT/compose.yaml" up --build -d
+        docker compose -f "$ROOT/compose.yaml" --profile core up --build -d
     else
         echo "==> Starting Docker Compose services without image build"
-        docker compose -f "$ROOT/compose.yaml" up --no-build -d
+        docker compose -f "$ROOT/compose.yaml" --profile core up --no-build -d
     fi
     echo "==> Waiting for Docker API readiness"
     API_READY=0
@@ -154,6 +158,27 @@ fi
 if [[ "$BUILD" == "1" || ! -f "$WORKER_JAR" ]]; then
     echo "==> Building example worker jar"
     "$ROOT/mvnw" -q -pl fuseflow-example -am -DskipTests package
+fi
+
+AUTH_TOKEN=""
+ADMIN_USER="${FUSEFLOW_BOOTSTRAP_ADMIN_USERNAME:-admin}"
+ADMIN_PASS="${FUSEFLOW_BOOTSTRAP_ADMIN_PASSWORD:-change-me}"
+LOGIN_CODE="$(curl -sS -o "$TMP_BODY" -w "%{http_code}" \
+    -H "Content-Type: application/json" -X POST \
+    -d "{\"username\":\"$ADMIN_USER\",\"password\":\"$ADMIN_PASS\"}" \
+    "$BASE/v1/auth/login" 2>/dev/null || true)"
+if [[ "$LOGIN_CODE" == "200" ]]; then
+    AUTH_TOKEN="$(sed -n 's/.*"accessToken":"\([^"]*\)".*/\1/p' "$TMP_BODY")"
+    if [[ -z "$AUTH_TOKEN" ]]; then
+        echo "Login succeeded but no access token was returned" >&2
+        exit 1
+    fi
+    echo "==> Logged in as $ADMIN_USER"
+elif [[ "$LOGIN_CODE" == "401" ]]; then
+    echo "==> API auth is disabled; continuing without a bearer token"
+else
+    echo "Login failed ($LOGIN_CODE): $(cat "$TMP_BODY")" >&2
+    exit 1
 fi
 
 echo "==> Preparing namespace '$NS' and search attribute 'OrderStatus'"
@@ -208,6 +233,7 @@ echo "==> Starting example worker"
     FUSEFLOW_NAMESPACE="$NS" \
     FUSEFLOW_TASK_QUEUE="$QUEUE" \
     FUSEFLOW_WORKER_IDENTITY="$IDENTITY" \
+    FUSEFLOW_API_KEY="${FUSEFLOW_WORKER_API_KEY:-${FUSEFLOW_INTERNAL_API_KEY:-fsk_local_internal_worker_key_change_me}}" \
     nohup java -jar "$WORKER_JAR" > "$RUN_DIR/worker.log" 2>&1 &
     echo $! > "$RUN_DIR/worker.pid"
 )
@@ -321,7 +347,11 @@ echo "==> Checking visibility query for OrderStatus = 'awaiting-approval'"
 VISIBILITY_OK=0
 deadline=$(( $(date +%s) + 10 ))
 while [[ $(date +%s) -lt $deadline ]]; do
-    code="$(curl -sS -o "$TMP_BODY" -w "%{http_code}" -G \
+    auth_header=()
+    if [[ -n "$AUTH_TOKEN" ]]; then
+        auth_header=(-H "Authorization: Bearer $AUTH_TOKEN")
+    fi
+    code="$(curl -sS -o "$TMP_BODY" -w "%{http_code}" "${auth_header[@]}" -G \
         --data-urlencode "query=OrderStatus = 'awaiting-approval'" \
         "$BASE/v1/namespaces/$NS/executions" 2>/dev/null || true)"
     if [[ "$code" == "200" ]] \

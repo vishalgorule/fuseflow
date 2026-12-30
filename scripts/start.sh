@@ -58,7 +58,7 @@ if [[ "$POSTGRES_READY" != "1" ]]; then
 fi
 
 echo "==> Applying database migrations"
-if ! docker compose run --rm migrate > "$RUN_DIR/migrate.log" 2>&1; then
+if ! docker compose run --rm --build migrate > "$RUN_DIR/migrate.log" 2>&1; then
     echo "Migration failed:" >&2
     cat "$RUN_DIR/migrate.log" >&2
     exit 1
@@ -172,7 +172,8 @@ if ! component_running "$RUN_DIR/api.pid" "$API_HEALTH_URL/readyz"; then
         nohup env \
             FUSEFLOW_HISTORY_ENDPOINT=localhost:9091 \
             FUSEFLOW_MATCHING_ENDPOINT=localhost:9092 \
-            java -jar "$API_JAR" --spring.profiles.active=dev \
+            FUSEFLOW_AUTH_ENABLED=false \
+            java -jar "$API_JAR" \
             > "$RUN_DIR/api.log" 2>&1 &
         echo $! > "$RUN_DIR/api.pid"
     )

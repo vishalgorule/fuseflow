@@ -29,6 +29,7 @@ public final class HistoryRuntime implements AutoCloseable {
     private volatile long lastRenewNanos;
     private volatile long lastClaimNanos;
     private volatile long lastMoveNanos;
+    private volatile boolean started;
 
     public HistoryRuntime(HistoryEngine engine, Duration tickInterval, Duration renewInterval) {
         this(
@@ -67,11 +68,17 @@ public final class HistoryRuntime implements AutoCloseable {
     }
 
     public void start() {
+        engine.heartbeatNode();
         lastRenewNanos = System.nanoTime();
         lastClaimNanos = lastRenewNanos;
         lastMoveNanos = lastRenewNanos;
+        started = true;
         long millis = Math.max(10, tickInterval.toMillis());
         executor.scheduleWithFixedDelay(this::tickSafe, millis, millis, TimeUnit.MILLISECONDS);
+    }
+
+    public boolean isStarted() {
+        return started;
     }
 
     private void tickSafe() {
@@ -106,6 +113,7 @@ public final class HistoryRuntime implements AutoCloseable {
 
     @Override
     public void close() {
+        started = false;
         executor.shutdownNow();
         engine.releaseOwnedShards();
     }

@@ -1,0 +1,129 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: fuseflow-internal-worker
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/name: fuseflow-internal-worker
+    app.kubernetes.io/component: internal-worker
+    app.kubernetes.io/part-of: fuseflow
+spec:
+  replicas: {{ .Values.internalWorker.replicas }}
+  revisionHistoryLimit: 5
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: fuseflow-internal-worker
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: fuseflow-internal-worker
+        app.kubernetes.io/component: internal-worker
+        app.kubernetes.io/part-of: fuseflow
+      annotations:
+        traffic.sidecar.istio.io/excludeInboundPorts: "8081"
+    spec:
+      serviceAccountName: {{ .Values.serviceAccounts.internalWorker }}
+      terminationGracePeriodSeconds: 40
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: fuseflow-internal-worker
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: DoNotSchedule
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: fuseflow-internal-worker
+      containers:
+        - name: internal-worker
+          image: "{{ .Values.images.internalWorker.repository }}:{{ .Values.images.internalWorker.tag }}"
+          imagePullPolicy: {{ include "fuseflow.imagePullPolicy" . }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          ports:
+            - name: health
+              containerPort: 8081
+          env:
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            - name: FUSEFLOW_ENDPOINT
+              value: "fuseflow-api:9090"
+            - name: FUSEFLOW_HISTORY_ENDPOINT
+              value: "fuseflow-history-client:9090"
+            - name: FUSEFLOW_MATCHING_ENDPOINT
+              value: "fuseflow-matching-client:9090"
+            - name: FUSEFLOW_INTERNAL_WORKER_PORT
+              value: "8081"
+            - name: FUSEFLOW_INTERNAL_WORKER_IDENTITY
+              value: "$(POD_NAME)"
+            - name: FUSEFLOW_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "fuseflow.secretName" . }}
+                  key: internal-api-key
+            - name: FUSEFLOW_AUTH_ENABLED
+              value: "true"
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: health
+            periodSeconds: 1
+            failureThreshold: 120
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: health
+            periodSeconds: 5
+            timeoutSeconds: 2
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: health
+            periodSeconds: 10
+            timeoutSeconds: 2
+            failureThreshold: 3
+          lifecycle:
+            preStop:
+              exec:
+                command: ["/bin/sh", "-c", "sleep 5"]
+          resources:
+            {{- toYaml .Values.internalWorker.resources | nindent 12 }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}

@@ -3,6 +3,7 @@ package io.fuseflow.matching.config;
 import io.fuseflow.matching.engine.MatchingEngine;
 import io.fuseflow.matching.engine.MatchingRuntime;
 import io.fuseflow.persistence.postgres.PostgresMetadataStore;
+import io.fuseflow.persistence.migration.SchemaReadiness;
 import io.fuseflow.persistence.postgres.PostgresTaskStore;
 import io.fuseflow.persistence.spi.MetadataStore;
 import io.fuseflow.persistence.spi.TaskStore;
@@ -10,6 +11,8 @@ import io.fuseflow.persistence.spi.TaskStore;
 import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.binder.MeterBinder;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.health.contributor.Health;
+import org.springframework.boot.health.contributor.HealthIndicator;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
@@ -26,6 +29,24 @@ public class MatchingAppConfiguration {
     @Bean
     public Clock clock() {
         return Clock.systemUTC();
+    }
+
+    @Bean
+    public HealthIndicator schemaHealthIndicator(DataSource dataSource, MatchingRuntime matchingRuntime) {
+        return () -> {
+            boolean schemaReady = SchemaReadiness.isReady(dataSource);
+            boolean runtimeReady = matchingRuntime.isStarted();
+            if (schemaReady && runtimeReady) {
+                return Health.up()
+                        .withDetail("schemaVersion", SchemaReadiness.EXPECTED_SCHEMA_VERSION)
+                        .withDetail("runtime", "started")
+                        .build();
+            }
+            return Health.down()
+                    .withDetail("schemaReady", schemaReady)
+                    .withDetail("runtimeReady", runtimeReady)
+                    .build();
+        };
     }
 
     @Bean

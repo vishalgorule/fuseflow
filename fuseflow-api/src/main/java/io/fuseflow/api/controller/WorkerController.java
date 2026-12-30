@@ -35,7 +35,7 @@ public class WorkerController {
 
     @PostMapping("/workflow-tasks/poll")
     public ResponseEntity<PolledWorkflowTask> pollWorkflowTask(
-            @PathVariable String ns, @RequestBody PollBody body) {
+            @PathVariable("ns") String ns, @RequestBody PollBody body) {
         Optional<PolledWorkflowTask> task =
                 workerService.pollWorkflowTask(ns, toPollWorkflow(body));
         return task.map(ResponseEntity::ok).orElseGet(() -> ResponseEntity.noContent().build());
@@ -43,7 +43,7 @@ public class WorkerController {
 
     @PostMapping("/workflow-tasks/respond")
     public Map<String, Object> respondWorkflowTask(
-            @PathVariable String ns, @RequestBody RespondWorkflowBody body) {
+            @PathVariable("ns") String ns, @RequestBody RespondWorkflowBody body) {
         workerService.respondWorkflowTaskCompleted(
                 ns,
                 body == null
@@ -58,7 +58,7 @@ public class WorkerController {
 
     @PostMapping("/workflow-tasks/respond-query")
     public Map<String, Object> respondQueryTask(
-            @PathVariable String ns, @RequestBody RespondQueryBody body) {
+            @PathVariable("ns") String ns, @RequestBody RespondQueryBody body) {
         workerService.respondQueryTaskCompleted(
                 ns,
                 body == null
@@ -70,7 +70,7 @@ public class WorkerController {
 
     @PostMapping("/workflow-tasks/fail")
     public Map<String, Object> failWorkflowTask(
-            @PathVariable String ns, @RequestBody FailWorkflowBody body) {
+            @PathVariable("ns") String ns, @RequestBody FailWorkflowBody body) {
         workerService.respondWorkflowTaskFailed(
                 ns,
                 body == null
@@ -82,7 +82,7 @@ public class WorkerController {
 
     @PostMapping("/activity-tasks/poll")
     public ResponseEntity<PolledActivityTask> pollActivityTask(
-            @PathVariable String ns, @RequestBody PollBody body) {
+            @PathVariable("ns") String ns, @RequestBody PollBody body) {
         Optional<PolledActivityTask> task =
                 workerService.pollActivityTask(
                         ns,
@@ -99,7 +99,7 @@ public class WorkerController {
 
     @PostMapping("/activity-tasks/complete")
     public Map<String, Object> completeActivityTask(
-            @PathVariable String ns, @RequestBody CompleteActivityBody body) {
+            @PathVariable("ns") String ns, @RequestBody CompleteActivityBody body) {
         workerService.respondActivityTaskCompleted(
                 ns,
                 body == null
@@ -110,7 +110,7 @@ public class WorkerController {
 
     @PostMapping("/activity-tasks/fail")
     public Map<String, Object> failActivityTask(
-            @PathVariable String ns, @RequestBody FailActivityBody body) {
+            @PathVariable("ns") String ns, @RequestBody FailActivityBody body) {
         workerService.respondActivityTaskFailed(
                 ns,
                 body == null
@@ -122,7 +122,7 @@ public class WorkerController {
 
     @PostMapping("/activity-tasks/cancel")
     public Map<String, Object> cancelActivityTask(
-            @PathVariable String ns, @RequestBody CancelActivityBody body) {
+            @PathVariable("ns") String ns, @RequestBody CancelActivityBody body) {
         workerService.respondActivityTaskCanceled(
                 ns,
                 body == null
@@ -134,7 +134,7 @@ public class WorkerController {
 
     @PostMapping("/activity-tasks/heartbeat")
     public Map<String, Object> heartbeatActivityTask(
-            @PathVariable String ns, @RequestBody HeartbeatBody body) {
+            @PathVariable("ns") String ns, @RequestBody HeartbeatBody body) {
         boolean cancelRequested =
                 workerService.recordActivityTaskHeartbeat(
                         ns,
@@ -146,7 +146,7 @@ public class WorkerController {
 
     @PostMapping("/activity-tasks/complete-by-id")
     public Map<String, Object> completeActivityTaskById(
-            @PathVariable String ns, @RequestBody CompleteActivityByIdBody body) {
+            @PathVariable("ns") String ns, @RequestBody CompleteActivityByIdBody body) {
         workerService.respondActivityTaskCompletedById(
                 ns,
                 body == null
@@ -158,7 +158,7 @@ public class WorkerController {
 
     @PostMapping("/activity-tasks/fail-by-id")
     public Map<String, Object> failActivityTaskById(
-            @PathVariable String ns, @RequestBody FailActivityByIdBody body) {
+            @PathVariable("ns") String ns, @RequestBody FailActivityByIdBody body) {
         workerService.respondActivityTaskFailedById(
                 ns,
                 body == null
@@ -174,7 +174,7 @@ public class WorkerController {
 
     @PostMapping("/activity-tasks/cancel-by-id")
     public Map<String, Object> cancelActivityTaskById(
-            @PathVariable String ns, @RequestBody CancelActivityByIdBody body) {
+            @PathVariable("ns") String ns, @RequestBody CancelActivityByIdBody body) {
         workerService.respondActivityTaskCanceledById(
                 ns,
                 body == null

@@ -65,4 +65,4 @@ management:
           include: livenessState
         readiness:
           additional-path: management:/readyz
-          include: readinessState
+          include: readinessState,schema

@@ -26,6 +26,7 @@ public final class MatchingRuntime implements AutoCloseable {
     private final ScheduledExecutorService executor;
     private volatile Instant lastRenew;
     private volatile Instant lastClaim;
+    private volatile boolean started;
 
     public MatchingRuntime(MatchingEngine engine, Duration tickInterval, Duration renewInterval) {
         this(engine, tickInterval, renewInterval, Duration.ZERO);
@@ -56,9 +57,15 @@ public final class MatchingRuntime implements AutoCloseable {
     }
 
     public void start() {
+        engine.heartbeatNode();
         engine.monitor().discoverAll();
+        started = true;
         long millis = Math.max(10, tickInterval.toMillis());
         executor.scheduleWithFixedDelay(this::tickSafe, millis, millis, TimeUnit.MILLISECONDS);
+    }
+
+    public boolean isStarted() {
+        return started;
     }
 
     private void tickSafe() {
@@ -99,6 +106,7 @@ public final class MatchingRuntime implements AutoCloseable {
 
     @Override
     public void close() {
+        started = false;
         executor.shutdownNow();
         engine.ownership().releaseAll();
     }

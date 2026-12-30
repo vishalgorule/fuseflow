@@ -30,26 +30,26 @@ public class TaskQueueController {
     }
 
     @GetMapping
-    public List<TaskQueueMetadata> list(@PathVariable String ns) {
+    public List<TaskQueueMetadata> list(@PathVariable("ns") String ns) {
         return taskQueueService.list(ns);
     }
 
     @GetMapping("/{queue}")
-    public TaskQueueDescription describe(@PathVariable String ns, @PathVariable String queue) {
+    public TaskQueueDescription describe(@PathVariable("ns") String ns, @PathVariable("queue") String queue) {
         return taskQueueService.describe(ns, queue);
     }
 
     @PutMapping("/{queue}/rate-limit")
     public TaskQueueMetadata updateRateLimit(
-            @PathVariable String ns,
-            @PathVariable String queue,
+            @PathVariable("ns") String ns,
+            @PathVariable("queue") String queue,
             @RequestBody Map<String, Object> body) {
         return taskQueueService.updateRateLimit(ns, queue, body);
     }
 
     @GetMapping("/{queue}/versioning-rules")
     public Map<String, Object> getVersioningRules(
-            @PathVariable String ns, @PathVariable String queue) {
+            @PathVariable("ns") String ns, @PathVariable("queue") String queue) {
         TaskQueueMetadata metadata = taskQueueService.getVersioningRules(ns, queue);
         Map<String, Object> response = new LinkedHashMap<>();
         response.put("versioning", rulesMap(metadata.versioningJson()));
@@ -58,8 +58,8 @@ public class TaskQueueController {
 
     @PutMapping("/{queue}/versioning-rules")
     public Map<String, Object> updateVersioningRules(
-            @PathVariable String ns,
-            @PathVariable String queue,
+            @PathVariable("ns") String ns,
+            @PathVariable("queue") String queue,
             @RequestBody Map<String, Object> body) {
         TaskQueueMetadata metadata = taskQueueService.updateVersioningRules(ns, queue, body);
         Map<String, Object> response = new LinkedHashMap<>();

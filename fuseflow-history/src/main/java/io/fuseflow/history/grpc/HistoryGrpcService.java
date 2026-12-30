@@ -4,6 +4,8 @@ import com.google.protobuf.ByteString;
 import io.fuseflow.contracts.error.HistoryException;
 import io.fuseflow.contracts.error.HistoryException.Code;
 import io.fuseflow.contracts.json.Json;
+import io.fuseflow.contracts.model.PollActivityTaskRequest;
+import io.fuseflow.contracts.model.PollWorkflowTaskRequest;
 import io.fuseflow.contracts.model.PolledActivityTask;
 import io.fuseflow.contracts.model.PolledWorkflowTask;
 import io.fuseflow.contracts.model.SignalWorkflowRequest;
@@ -13,6 +15,7 @@ import io.fuseflow.contracts.model.WorkflowCommand;
 import io.fuseflow.contracts.rpc.HistoryCalls;
 import io.fuseflow.contracts.rpc.InternalRpc;
 import io.fuseflow.history.engine.HistoryEngine;
+import io.fuseflow.history.engine.PollForwardException;
 import io.fuseflow.internal.v1.HistoryServiceGrpc;
 import io.fuseflow.internal.v1.InternalCallRequest;
 import io.fuseflow.internal.v1.InternalCallResponse;
@@ -21,6 +24,7 @@ import io.fuseflow.persistence.spi.StoreException;
 import io.grpc.Status;
 import io.grpc.StatusRuntimeException;
 import io.grpc.stub.StreamObserver;
+import jakarta.annotation.PreDestroy;
 import org.springframework.stereotype.Service;
 
 import java.time.Duration;
@@ -37,25 +41,216 @@ import java.util.Optional;
 public class HistoryGrpcService extends HistoryServiceGrpc.HistoryServiceImplBase {
 
     private final HistoryEngine engine;
+    private final HistoryPeerClient peers = new HistoryPeerClient();
 
     public HistoryGrpcService(HistoryEngine engine) {
         this.engine = engine;
     }
 
+    @PreDestroy
+    void close() {
+        peers.close();
+    }
+
     @Override
     public void call(
             InternalCallRequest request, StreamObserver<InternalCallResponse> responseObserver) {
+        boolean forwarded = Boolean.TRUE.equals(ForwardedServerInterceptor.FORWARDED.get());
         try {
-            Object result = dispatch(request);
-            InternalCallResponse.Builder response = InternalCallResponse.newBuilder();
-            if (result != null) {
-                response.setPayload(ByteString.copyFromUtf8(Json.write(result)));
-                response.setPresent(true);
+            if (!forwarded) {
+                Integer shardId = shardForForward(request);
+                if (shardId != null) {
+                    String target = engine.remoteShardOwnerAddress(shardId).orElse(null);
+                    if (target != null) {
+                        try {
+                            InternalCallResponse response = peers.forward(target, request);
+                            responseObserver.onNext(response);
+                            responseObserver.onCompleted();
+                            return;
+                        } catch (StatusRuntimeException e) {
+                            responseObserver.onError(e);
+                            return;
+                        }
+                    }
+                }
             }
-            responseObserver.onNext(response.build());
-            responseObserver.onCompleted();
+            send(responseObserver, dispatch(request));
+        } catch (PollForwardException e) {
+            if (!forwarded) {
+                String target = engine.remoteShardOwnerAddress(e.shardId()).orElse(null);
+                if (target != null) {
+                    InternalCallRequest forwardedRequest;
+                    if (e.workflowRequest() != null) {
+                        forwardedRequest =
+                                InternalRpc.request(
+                                        "acceptPolledWorkflowTask",
+                                        new HistoryCalls.AcceptPolledWorkflowTask(
+                                                e.task(), e.workflowRequest()));
+                    } else {
+                        forwardedRequest =
+                                InternalRpc.request(
+                                        "acceptPolledActivityTask",
+                                        new HistoryCalls.AcceptPolledActivityTask(
+                                                e.task(), e.activityRequest()));
+                    }
+                    try {
+                        InternalCallResponse response = peers.forward(target, forwardedRequest);
+                        responseObserver.onNext(response);
+                        responseObserver.onCompleted();
+                        return;
+                    } catch (StatusRuntimeException ex) {
+                        responseObserver.onError(ex);
+                        return;
+                    }
+                }
+            }
+            responseObserver.onError(
+                    toStatus(
+                            new HistoryException(
+                                    Code.UNAVAILABLE, "Shard owner unavailable")));
         } catch (RuntimeException e) {
+            if (!forwarded
+                    && "respondQueryTaskCompleted".equals(request.getOperation())
+                    && e instanceof HistoryException historyException
+                    && historyException.code() == Code.NOT_FOUND) {
+                for (String peer : engine.liveHistoryPeerAddresses()) {
+                    try {
+                        InternalCallResponse response = peers.forward(peer, request);
+                        responseObserver.onNext(response);
+                        responseObserver.onCompleted();
+                        return;
+                    } catch (StatusRuntimeException ignored) {
+                        // This peer does not hold the pending query.
+                    }
+                }
+            }
             responseObserver.onError(toStatus(e));
+        }
+    }
+
+    private static void send(
+            StreamObserver<InternalCallResponse> responseObserver, Object result) {
+        InternalCallResponse.Builder response = InternalCallResponse.newBuilder();
+        if (result != null) {
+            response.setPayload(ByteString.copyFromUtf8(Json.write(result)));
+            response.setPresent(true);
+        }
+        responseObserver.onNext(response.build());
+        responseObserver.onCompleted();
+    }
+
+    private Integer shardForForward(InternalCallRequest request) {
+        String operation = request.getOperation();
+        String json = request.getPayload().toStringUtf8();
+        try {
+            return switch (operation) {
+                case "startWorkflow" -> {
+                    StartWorkflowRequest call = Json.read(json, StartWorkflowRequest.class);
+                    yield engine.shardIdFor(call.namespaceId(), call.workflowId());
+                }
+                case "signalWithStart" -> {
+                    HistoryCalls.SignalWithStart call =
+                            Json.read(json, HistoryCalls.SignalWithStart.class);
+                    yield engine.shardIdFor(
+                            call.start().namespaceId(), call.start().workflowId());
+                }
+                case "describeWorkflow" -> {
+                    HistoryCalls.DescribeWorkflow call =
+                            Json.read(json, HistoryCalls.DescribeWorkflow.class);
+                    yield engine.shardIdFor(call.namespaceId(), call.workflowId());
+                }
+                case "getHistory" -> {
+                    HistoryCalls.GetHistory call = Json.read(json, HistoryCalls.GetHistory.class);
+                    yield engine.shardIdFor(call.namespaceId(), call.workflowId());
+                }
+                case "deleteWorkflow" -> {
+                    HistoryCalls.DeleteWorkflow call =
+                            Json.read(json, HistoryCalls.DeleteWorkflow.class);
+                    yield engine.shardIdFor(call.namespaceId(), call.workflowId());
+                }
+                case "signalWorkflow" -> {
+                    SignalWorkflowRequest call =
+                            Json.read(json, SignalWorkflowRequest.class);
+                    yield engine.shardIdFor(call.namespaceId(), call.workflowId());
+                }
+                case "requestCancelWorkflow" -> {
+                    HistoryCalls.RequestCancel call =
+                            Json.read(json, HistoryCalls.RequestCancel.class);
+                    yield engine.shardIdFor(call.namespaceId(), call.workflowId());
+                }
+                case "queryWorkflow" -> {
+                    HistoryCalls.QueryWorkflow call =
+                            Json.read(json, HistoryCalls.QueryWorkflow.class);
+                    yield engine.shardIdFor(call.namespaceId(), call.workflowId());
+                }
+                case "updateWorkflow" -> {
+                    HistoryCalls.UpdateWorkflow call =
+                            Json.read(json, HistoryCalls.UpdateWorkflow.class);
+                    yield engine.shardIdFor(call.namespaceId(), call.workflowId());
+                }
+                case "terminateWorkflow" -> {
+                    HistoryCalls.TerminateWorkflow call =
+                            Json.read(json, HistoryCalls.TerminateWorkflow.class);
+                    yield engine.shardIdFor(call.namespaceId(), call.workflowId());
+                }
+                case "purgeRun" -> {
+                    HistoryCalls.PurgeRun call = Json.read(json, HistoryCalls.PurgeRun.class);
+                    yield engine.shardIdFor(call.namespaceId(), call.workflowId());
+                }
+                case "respondActivityTaskCompletedById" -> {
+                    HistoryCalls.RespondActivityTaskCompletedById call =
+                            Json.read(json, HistoryCalls.RespondActivityTaskCompletedById.class);
+                    yield engine.shardIdFor(call.namespaceId(), call.workflowId());
+                }
+                case "respondActivityTaskFailedById" -> {
+                    HistoryCalls.RespondActivityTaskFailedById call =
+                            Json.read(json, HistoryCalls.RespondActivityTaskFailedById.class);
+                    yield engine.shardIdFor(call.namespaceId(), call.workflowId());
+                }
+                case "respondActivityTaskCanceledById" -> {
+                    HistoryCalls.RespondActivityTaskCanceledById call =
+                            Json.read(json, HistoryCalls.RespondActivityTaskCanceledById.class);
+                    yield engine.shardIdFor(call.namespaceId(), call.workflowId());
+                }
+                case "getWorkflowTaskHistory" -> {
+                    HistoryCalls.GetWorkflowTaskHistory call =
+                            Json.read(json, HistoryCalls.GetWorkflowTaskHistory.class);
+                    yield engine.shardForTaskToken(call.taskToken());
+                }
+                case "respondWorkflowTaskCompleted" -> {
+                    HistoryCalls.RespondWorkflowTaskCompleted call =
+                            Json.read(json, HistoryCalls.RespondWorkflowTaskCompleted.class);
+                    yield engine.shardForTaskToken(call.taskToken());
+                }
+                case "respondWorkflowTaskFailed" -> {
+                    HistoryCalls.RespondWorkflowTaskFailed call =
+                            Json.read(json, HistoryCalls.RespondWorkflowTaskFailed.class);
+                    yield engine.shardForTaskToken(call.taskToken());
+                }
+                case "respondActivityTaskCompleted" -> {
+                    HistoryCalls.RespondActivityTaskCompleted call =
+                            Json.read(json, HistoryCalls.RespondActivityTaskCompleted.class);
+                    yield engine.shardForTaskToken(call.taskToken());
+                }
+                case "respondActivityTaskFailed" -> {
+                    HistoryCalls.RespondActivityTaskFailed call =
+                            Json.read(json, HistoryCalls.RespondActivityTaskFailed.class);
+                    yield engine.shardForTaskToken(call.taskToken());
+                }
+                case "respondActivityTaskCanceled" -> {
+                    HistoryCalls.RespondActivityTaskCanceled call =
+                            Json.read(json, HistoryCalls.RespondActivityTaskCanceled.class);
+                    yield engine.shardForTaskToken(call.taskToken());
+                }
+                case "recordActivityTaskHeartbeat" -> {
+                    HistoryCalls.RecordActivityTaskHeartbeat call =
+                            Json.read(json, HistoryCalls.RecordActivityTaskHeartbeat.class);
+                    yield engine.shardForTaskToken(call.taskToken());
+                }
+                default -> null;
+            };
+        } catch (RuntimeException e) {
+            return null;
         }
     }
 
@@ -263,6 +458,16 @@ public class HistoryGrpcService extends HistoryServiceGrpc.HistoryServiceImplBas
                         call.details(),
                         call.identity());
                 yield null;
+            }
+            case "acceptPolledWorkflowTask" -> {
+                HistoryCalls.AcceptPolledWorkflowTask call =
+                        Json.read(json, HistoryCalls.AcceptPolledWorkflowTask.class);
+                yield engine.acceptPolledWorkflowTask(call.task(), call.request()).orElse(null);
+            }
+            case "acceptPolledActivityTask" -> {
+                HistoryCalls.AcceptPolledActivityTask call =
+                        Json.read(json, HistoryCalls.AcceptPolledActivityTask.class);
+                yield engine.acceptPolledActivityTask(call.task(), call.request()).orElse(null);
             }
             case "purgeRun" -> {
                 HistoryCalls.PurgeRun call = Json.read(json, HistoryCalls.PurgeRun.class);

@@ -1,0 +1,89 @@
+apiVersion: networking.istio.io/v1
+kind: VirtualService
+metadata:
+  name: fuseflow-console
+  namespace: fuseflow
+spec:
+  hosts:
+    - console.fuseflow
+  gateways:
+    - fuseflow-gateway
+  http:
+    - name: api-long-poll
+      match:
+        - uri:
+            prefix: /v1
+          queryParams:
+            waitForNewEvent:
+              exact: "true"
+      route:
+        - destination:
+            host: fuseflow-api.fuseflow.svc.cluster.local
+            port:
+              number: 8080
+      timeout: 30s
+    - name: api
+      match:
+        - uri:
+            prefix: /v1
+      route:
+        - destination:
+            host: fuseflow-api.fuseflow.svc.cluster.local
+            port:
+              number: 8080
+      timeout: 60s
+    - name: dashboard
+      match:
+        - uri:
+            prefix: /
+      route:
+        - destination:
+            host: fuseflow-dashboard.fuseflow.svc.cluster.local
+            port:
+              number: 8080
+      timeout: 30s
+---
+apiVersion: networking.istio.io/v1
+kind: VirtualService
+metadata:
+  name: fuseflow-api
+  namespace: fuseflow
+spec:
+  hosts:
+    - api.fuseflow
+  gateways:
+    - fuseflow-gateway
+  http:
+    - name: api-long-poll
+      match:
+        - uri:
+            prefix: /v1
+          queryParams:
+            waitForNewEvent:
+              exact: "true"
+      route:
+        - destination:
+            host: fuseflow-api.fuseflow.svc.cluster.local
+            port:
+              number: 8080
+      timeout: 30s
+    - name: api-rest
+      match:
+        - uri:
+            prefix: /v1
+      route:
+        - destination:
+            host: fuseflow-api.fuseflow.svc.cluster.local
+            port:
+              number: 8080
+      timeout: 60s
+    - name: api-grpc
+      match:
+        - uri:
+            prefix: /io.fuseflow.api.v1.
+      route:
+        - destination:
+            host: fuseflow-api.fuseflow.svc.cluster.local
+            port:
+              number: 9090
+      timeout: 60s

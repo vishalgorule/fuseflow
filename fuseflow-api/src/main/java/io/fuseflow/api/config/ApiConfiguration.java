@@ -7,6 +7,7 @@ import io.fuseflow.api.client.GrpcMatchingClient;
 import io.fuseflow.api.client.HistoryClient;
 import io.fuseflow.api.client.MatchingClient;
 import io.fuseflow.persistence.migration.PersistenceMigrations;
+import io.fuseflow.persistence.migration.SchemaReadiness;
 import io.fuseflow.persistence.postgres.PostgresMetadataStore;
 import io.fuseflow.persistence.routing.ClusterBootstrap;
 import io.fuseflow.persistence.routing.ClusterPreset;
@@ -21,6 +22,8 @@ import io.grpc.inprocess.InProcessChannelBuilder;
 import io.grpc.netty.shaded.io.grpc.netty.NettyChannelBuilder;
 
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.health.contributor.Health;
+import org.springframework.boot.health.contributor.HealthIndicator;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
@@ -41,6 +44,21 @@ public class ApiConfiguration {
     @Bean
     public Clock clock() {
         return Clock.systemUTC();
+    }
+
+    @Bean
+    public HealthIndicator schemaHealthIndicator(DataSource dataSource) {
+        return () ->
+                SchemaReadiness.isReady(dataSource)
+                        ? Health.up()
+                                .withDetail(
+                                        "schemaVersion", SchemaReadiness.EXPECTED_SCHEMA_VERSION)
+                                .build()
+                        : Health.down()
+                                .withDetail(
+                                        "schemaVersion",
+                                        "expected " + SchemaReadiness.EXPECTED_SCHEMA_VERSION)
+                                .build();
     }
 
     @Bean

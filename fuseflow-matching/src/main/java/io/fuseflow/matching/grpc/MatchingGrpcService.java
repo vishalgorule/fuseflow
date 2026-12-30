@@ -19,12 +19,15 @@ import io.fuseflow.persistence.spi.model.TaskQueueMetadata;
 
 import io.grpc.Status;
 import io.grpc.StatusRuntimeException;
+import io.grpc.StatusRuntimeException;
 import io.grpc.stub.StreamObserver;
+import jakarta.annotation.PreDestroy;
 import org.springframework.stereotype.Service;
 
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -36,15 +39,35 @@ import java.util.UUID;
 public class MatchingGrpcService extends MatchingServiceGrpc.MatchingServiceImplBase {
 
     private final MatchingEngine engine;
+    private final MatchingPeerClient peers = new MatchingPeerClient();
 
     public MatchingGrpcService(MatchingEngine engine) {
         this.engine = engine;
+    }
+
+    @PreDestroy
+    void close() {
+        peers.close();
     }
 
     @Override
     public void call(
             InternalCallRequest request, StreamObserver<InternalCallResponse> responseObserver) {
         try {
+            if (!Boolean.TRUE.equals(ForwardedServerInterceptor.FORWARDED.get())) {
+                String target = peerTarget(request);
+                if (target != null) {
+                    try {
+                        InternalCallResponse forwarded = peers.forward(target, request);
+                        responseObserver.onNext(forwarded);
+                        responseObserver.onCompleted();
+                        return;
+                    } catch (StatusRuntimeException e) {
+                        responseObserver.onError(e);
+                        return;
+                    }
+                }
+            }
             Object result = dispatch(request);
             InternalCallResponse.Builder response = InternalCallResponse.newBuilder();
             if (result != null) {
@@ -56,6 +79,53 @@ public class MatchingGrpcService extends MatchingServiceGrpc.MatchingServiceImpl
         } catch (RuntimeException e) {
             responseObserver.onError(toStatus(e));
         }
+    }
+
+    private String peerTarget(InternalCallRequest request) {
+        String operation = request.getOperation();
+        String json = request.getPayload().toStringUtf8();
+        UUID namespaceId;
+        String queueName;
+        try {
+            switch (operation) {
+                case "enqueueWorkflowTask" -> {
+                    var call = Json.read(json, MatchingCalls.EnqueueWorkflow.class);
+                    namespaceId = call.request().namespaceId();
+                    queueName = call.request().queueName();
+                }
+                case "enqueueActivityTask" -> {
+                    var call = Json.read(json, MatchingCalls.EnqueueActivity.class);
+                    namespaceId = call.request().namespaceId();
+                    queueName = call.request().queueName();
+                }
+                case "enqueueQueryTask" -> {
+                    var call = Json.read(json, MatchingCalls.EnqueueQuery.class);
+                    namespaceId = call.request().namespaceId();
+                    queueName = call.request().queueName();
+                }
+                case "pollWorkflowTask" -> {
+                    var call = Json.read(json, MatchingCalls.PollWorkflowTask.class);
+                    namespaceId = call.namespaceId();
+                    queueName = call.taskQueue();
+                }
+                case "pollActivityTask" -> {
+                    var call = Json.read(json, MatchingCalls.PollActivityTask.class);
+                    namespaceId = call.namespaceId();
+                    queueName = call.taskQueue();
+                }
+                case "ack" -> {
+                    var call = Json.read(json, MatchingCalls.Ack.class);
+                    namespaceId = call.namespaceId();
+                    queueName = call.queueName();
+                }
+                default -> {
+                    return null;
+                }
+            }
+        } catch (RuntimeException e) {
+            return null;
+        }
+        return engine.remoteQueueOwnerAddress(namespaceId, queueName).orElse(null);
     }
 
     private Object dispatch(InternalCallRequest request) {

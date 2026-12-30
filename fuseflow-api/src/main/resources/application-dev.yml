@@ -2,3 +2,7 @@ fuseflow:
   migrate-on-start: true
   auth:
     enabled: ${FUSEFLOW_AUTH_ENABLED:false}
+  history:
+    inprocess-name: ${FUSEFLOW_HISTORY_INPROCESS_NAME:fuseflow-dev-history}
+  matching:
+    inprocess-name: ${FUSEFLOW_MATCHING_INPROCESS_NAME:fuseflow-dev-matching}

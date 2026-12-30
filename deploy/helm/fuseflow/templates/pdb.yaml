@@ -1,0 +1,56 @@
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: fuseflow-api
+  namespace: {{ .Release.Namespace }}
+spec:
+  minAvailable: {{ .Values.podDisruptionBudgets.api.minAvailable }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: fuseflow-api
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: fuseflow-history
+  namespace: {{ .Release.Namespace }}
+spec:
+  minAvailable: {{ .Values.podDisruptionBudgets.history.minAvailable }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: fuseflow-history
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: fuseflow-matching
+  namespace: {{ .Release.Namespace }}
+spec:
+  minAvailable: {{ .Values.podDisruptionBudgets.matching.minAvailable }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: fuseflow-matching
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: fuseflow-internal-worker
+  namespace: {{ .Release.Namespace }}
+spec:
+  minAvailable: {{ .Values.podDisruptionBudgets.internalWorker.minAvailable }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: fuseflow-internal-worker
+{{- if .Values.dashboard.enabled }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: fuseflow-dashboard
+  namespace: {{ .Release.Namespace }}
+spec:
+  minAvailable: {{ .Values.podDisruptionBudgets.dashboard.minAvailable }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: fuseflow-dashboard
+{{- end }}

@@ -1,0 +1,78 @@
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: default-deny
+  namespace: fuseflow
+spec: {}
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: allow-ingress-to-api
+  namespace: fuseflow
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: fuseflow-api
+  action: ALLOW
+  rules:
+    - from:
+        - source:
+            principals:
+              - cluster.local/ns/istio-system/sa/istio-ingressgateway-service-account
+      to:
+        - operation:
+            ports:
+              - "8080"
+              - "9090"
+    - from:
+        - source:
+            principals:
+              - cluster.local/ns/fuseflow/sa/sa-internal-worker
+      to:
+        - operation:
+            ports:
+              - "9090"
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: allow-to-history
+  namespace: fuseflow
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: fuseflow-history
+  action: ALLOW
+  rules:
+    - from:
+        - source:
+            principals:
+              - cluster.local/ns/fuseflow/sa/sa-api
+              - cluster.local/ns/fuseflow/sa/sa-history
+      to:
+        - operation:
+            ports:
+              - "9090"
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: allow-to-matching
+  namespace: fuseflow
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: fuseflow-matching
+  action: ALLOW
+  rules:
+    - from:
+        - source:
+            principals:
+              - cluster.local/ns/fuseflow/sa/sa-api
+              - cluster.local/ns/fuseflow/sa/sa-history
+              - cluster.local/ns/fuseflow/sa/sa-matching
+      to:
+        - operation:
+            ports:
+              - "9090"

@@ -48,12 +48,20 @@ public final class LoadSmoke {
 
         List<Long> latenciesMicros = new ArrayList<>(requests);
         int errors = 0;
+        List<String> errorSamples = new ArrayList<>();
         for (Future<Long> future : futures) {
             try {
                 latenciesMicros.add(future.get());
             } catch (Exception e) {
                 errors++;
+                if (errorSamples.size() < 5) {
+                    Throwable cause = e.getCause() != null ? e.getCause() : e;
+                    errorSamples.add(cause.getMessage());
+                }
             }
+        }
+        for (String sample : errorSamples) {
+            System.out.println("error_sample=" + sample);
         }
         Collections.sort(latenciesMicros);
         double seconds = elapsedNanos / 1_000_000_000.0;
@@ -75,7 +83,8 @@ public final class LoadSmoke {
             throws Exception {
         String body = "{\"name\":\"" + escape(namespace) + "\",\"retentionDays\":1,"
                 + "\"apiRateLimitRps\":100000,\"taskQueueRateLimitOps\":100000}";
-        HttpRequest request = HttpRequest.newBuilder(URI.create(baseUrl + "/v1/admin/namespaces"))
+        HttpRequest request = withAuth(
+                        HttpRequest.newBuilder(URI.create(baseUrl + "/v1/admin/namespaces")))
                 .timeout(Duration.ofSeconds(10))
                 .header("Content-Type", "application/json")
                 .POST(HttpRequest.BodyPublishers.ofString(body))
@@ -90,8 +99,9 @@ public final class LoadSmoke {
             throws Exception {
         String body = "{\"workflowId\":\"load-" + id + "\",\"workflowType\":\"LoadSmokeWorkflow\","
                 + "\"taskQueue\":\"load-smoke\",\"requestId\":\"req-" + id + "\",\"input\":{\"value\":1}}";
-        HttpRequest request = HttpRequest.newBuilder(
-                        URI.create(baseUrl + "/v1/namespaces/" + namespace + "/executions"))
+        HttpRequest request = withAuth(
+                        HttpRequest.newBuilder(
+                                URI.create(baseUrl + "/v1/namespaces/" + namespace + "/executions")))
                 .timeout(Duration.ofSeconds(30))
                 .header("Content-Type", "application/json")
                 .POST(HttpRequest.BodyPublishers.ofString(body))
@@ -112,6 +122,14 @@ public final class LoadSmoke {
         int index = (int) Math.ceil(percentile * sortedMicros.size()) - 1;
         index = Math.max(0, Math.min(sortedMicros.size() - 1, index));
         return sortedMicros.get(index) / 1000.0;
+    }
+
+    private static HttpRequest.Builder withAuth(HttpRequest.Builder builder) {
+        String token = System.getenv("FUSEFLOW_API_TOKEN");
+        if (token != null && !token.isBlank()) {
+            builder.header("Authorization", "Bearer " + token.trim());
+        }
+        return builder;
     }
 
     private static String escape(String value) {

@@ -1,0 +1,172 @@
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: fuseflow-history
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/name: fuseflow-history
+    app.kubernetes.io/component: history
+    app.kubernetes.io/part-of: fuseflow
+spec:
+  serviceName: fuseflow-history
+  replicas: {{ .Values.history.replicas }}
+  podManagementPolicy: OrderedReady
+  revisionHistoryLimit: 5
+  updateStrategy:
+    type: RollingUpdate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: fuseflow-history
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: fuseflow-history
+        app.kubernetes.io/component: history
+        app.kubernetes.io/part-of: fuseflow
+      annotations:
+        traffic.sidecar.istio.io/excludeInboundPorts: "8081"
+    spec:
+      serviceAccountName: {{ .Values.serviceAccounts.history }}
+      terminationGracePeriodSeconds: 40
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: fuseflow-history
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: DoNotSchedule
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: fuseflow-history
+      containers:
+        - name: history
+          image: "{{ .Values.images.history.repository }}:{{ .Values.images.history.tag }}"
+          imagePullPolicy: {{ include "fuseflow.imagePullPolicy" . }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          ports:
+            - name: grpc
+              containerPort: 9090
+            - name: health
+              containerPort: 8081
+          env:
+            {{- include "fuseflow.dbEnv" . | nindent 12 }}
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            - name: FUSEFLOW_SHARD_COUNT
+              valueFrom:
+                configMapKeyRef:
+                  name: {{ include "fuseflow.configMapName" . }}
+                  key: FUSEFLOW_SHARD_COUNT
+            - name: FUSEFLOW_CLUSTER_PRESET
+              valueFrom:
+                configMapKeyRef:
+                  name: {{ include "fuseflow.configMapName" . }}
+                  key: FUSEFLOW_CLUSTER_PRESET
+            - name: FUSEFLOW_GRPC_PORT
+              value: "9090"
+            - name: FUSEFLOW_MANAGEMENT_PORT
+              value: "8081"
+            - name: FUSEFLOW_HISTORY_NODE_ID
+              value: "$(POD_NAME)"
+            - name: FUSEFLOW_HISTORY_NODE_ADDRESS
+              value: "$(POD_NAME).fuseflow-history:9090"
+            - name: FUSEFLOW_MATCHING_ENDPOINT
+              value: "fuseflow-matching-client:9090"
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: health
+            periodSeconds: 1
+            failureThreshold: 120
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: health
+            periodSeconds: 5
+            timeoutSeconds: 2
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: health
+            periodSeconds: 10
+            timeoutSeconds: 2
+            failureThreshold: 3
+          lifecycle:
+            preStop:
+              exec:
+                command: ["/bin/sh", "-c", "sleep 5"]
+          resources:
+            {{- toYaml .Values.history.resources | nindent 12 }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 256Mi
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: fuseflow-history
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/name: fuseflow-history
+    app.kubernetes.io/part-of: fuseflow
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector:
+    app.kubernetes.io/name: fuseflow-history
+  ports:
+    - name: grpc
+      port: 9090
+      targetPort: grpc
+    - name: health
+      port: 8081
+      targetPort: health
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: fuseflow-history-client
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/name: fuseflow-history
+    app.kubernetes.io/part-of: fuseflow
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: fuseflow-history
+  ports:
+    - name: grpc
+      port: 9090
+      targetPort: grpc

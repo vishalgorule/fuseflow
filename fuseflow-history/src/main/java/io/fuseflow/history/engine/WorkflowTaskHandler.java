@@ -86,19 +86,44 @@ final class WorkflowTaskHandler {
             if (polled.isEmpty()) {
                 return Optional.empty();
             }
-            MatchingTask task = polled.get();
-            if (task.kind() == MatchingTaskKind.QUERY) {
-                Optional<PolledWorkflowTask> queryTask = handleQueryPoll(task);
-                if (queryTask.isPresent()) {
-                    String queryId = queryTask.get().query().queryId();
-                    if (workflowQueries == null
-                            || workflowQueries.attachMatchingTask(queryId, task)) {
-                        return queryTask;
-                    }
-                }
-                support.matching().ack(task);
-                continue;
+            Optional<PolledWorkflowTask> handled =
+                    handlePolledWorkflowTask(polled.get(), request, deadlineNanos);
+            if (handled.isPresent()) {
+                return handled;
             }
+            if (System.nanoTime() >= deadlineNanos) {
+                return Optional.empty();
+            }
+        }
+    }
+
+    Optional<PolledWorkflowTask> handlePolled(
+            MatchingTask task, PollWorkflowTaskRequest request) {
+        long deadlineNanos = HistorySupport.deadlineNanos(request.timeout());
+        return handlePolledWorkflowTask(task, request, deadlineNanos);
+    }
+
+    private Optional<PolledWorkflowTask> handlePolledWorkflowTask(
+            MatchingTask task, PollWorkflowTaskRequest request, long deadlineNanos) {
+        if (task.kind() == MatchingTaskKind.QUERY) {
+            Map<String, Object> queryPayload = Json.readMap(task.payloadJson());
+            String queryWorkflowId =
+                    Json.requiredString(queryPayload, MatchingFields.WORKFLOW_ID);
+            int queryShardId = support.shardIdFor(request.namespaceId(), queryWorkflowId);
+            if (support.remoteOwnerId(queryShardId) != null) {
+                throw new PollForwardException(queryShardId, task, request);
+            }
+            Optional<PolledWorkflowTask> queryTask = handleQueryPoll(task);
+            if (queryTask.isPresent()) {
+                String queryId = queryTask.get().query().queryId();
+                if (workflowQueries == null
+                        || workflowQueries.attachMatchingTask(queryId, task)) {
+                    return queryTask;
+                }
+            }
+            support.matching().ack(task);
+            return Optional.empty();
+        }
             while (true) {
                 try {
                     Map<String, Object> payload = Json.readMap(task.payloadJson());
@@ -108,6 +133,9 @@ final class WorkflowTaskHandler {
                             Json.longValue(payload, MatchingFields.SCHEDULED_EVENT_ID, 0);
                     int attempt = Json.intValue(payload, MatchingFields.ATTEMPT, 1);
                     int shardId = support.shardIdFor(request.namespaceId(), workflowId);
+                    if (support.remoteOwnerId(shardId) != null) {
+                        throw new PollForwardException(shardId, task, request);
+                    }
                     long rangeId = support.ensureOwned(shardId);
                     LoadedExecution loaded;
                     try {
@@ -265,6 +293,16 @@ final class WorkflowTaskHandler {
                                     null,
                                     taskBuildId != null ? taskBuildId : execution.buildId()));
                 } catch (HistoryException e) {
+                    String failedWorkflowId =
+                            Json.string(
+                                    Json.readMap(task.payloadJson()), MatchingFields.WORKFLOW_ID);
+                    if (failedWorkflowId != null) {
+                        int failedShardId =
+                                support.shardIdFor(request.namespaceId(), failedWorkflowId);
+                        if (support.remoteOwnerId(failedShardId) != null) {
+                            throw new PollForwardException(failedShardId, task, request);
+                        }
+                    }
                     if ((e.code() == Code.UNAVAILABLE || e.code() == Code.OWNER_MISMATCH)
                             && System.nanoTime() < deadlineNanos) {
                         try {
@@ -279,7 +317,7 @@ final class WorkflowTaskHandler {
                 }
             }
 
-        }
+        return Optional.empty();
     }
 
     private Optional<PolledWorkflowTask> handleQueryPoll(MatchingTask task) {

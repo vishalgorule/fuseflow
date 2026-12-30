@@ -43,6 +43,10 @@ public final class InternalWorkerRuntime implements AutoCloseable {
         started = true;
     }
 
+    public boolean isStarted() {
+        return started;
+    }
+
     @Override
     public synchronized void close() {
         if (!started) {
@@ -59,6 +63,7 @@ public final class InternalWorkerRuntime implements AutoCloseable {
     private Worker buildWorker() {
         return Worker.newBuilder()
                 .channel(client.channel())
+                .apiKey(client.apiKey())
                 .namespace("fuseflow-system")
                 .taskQueue("fuseflow-system")
                 .identity(identity)

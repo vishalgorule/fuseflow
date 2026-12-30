@@ -1,13 +1,48 @@
+# syntax=docker/dockerfile:1
 FROM eclipse-temurin:25-jdk AS build
+
+ARG VERSION=dev
+ARG GIT_COMMIT=unknown
+
 WORKDIR /workspace
-COPY . .
-RUN chmod +x mvnw && ./mvnw -B -DskipTests -pl fuseflow-history -am package
+
+COPY mvnw .
+COPY .mvn .mvn
+COPY pom.xml .
+COPY fuseflow-persistence/pom.xml fuseflow-persistence/pom.xml
+COPY fuseflow-contracts/pom.xml fuseflow-contracts/pom.xml
+COPY fuseflow-sdk/pom.xml fuseflow-sdk/pom.xml
+COPY fuseflow-history/pom.xml fuseflow-history/pom.xml
+COPY fuseflow-matching/pom.xml fuseflow-matching/pom.xml
+COPY fuseflow-api/pom.xml fuseflow-api/pom.xml
+COPY fuseflow-internal-worker/pom.xml fuseflow-internal-worker/pom.xml
+COPY fuseflow-example/pom.xml fuseflow-example/pom.xml
+
+RUN chmod +x mvnw && ./mvnw -B -pl fuseflow-history -am dependency:go-offline
+
+COPY fuseflow-persistence/src fuseflow-persistence/src
+COPY fuseflow-contracts/src fuseflow-contracts/src
+COPY fuseflow-sdk/src fuseflow-sdk/src
+COPY fuseflow-history/src fuseflow-history/src
+COPY fuseflow-matching/src fuseflow-matching/src
+COPY fuseflow-api/src fuseflow-api/src
+COPY fuseflow-internal-worker/src fuseflow-internal-worker/src
+COPY fuseflow-example/src fuseflow-example/src
+
+RUN ./mvnw -B -pl fuseflow-history -am -DskipTests package
 
 FROM eclipse-temurin:25-jre
+
+ARG VERSION=dev
+ARG GIT_COMMIT=unknown
+LABEL org.opencontainers.image.title="fuseflow-history" \
+      org.opencontainers.image.version="${VERSION}" \
+      org.opencontainers.image.revision="${GIT_COMMIT}"
+
 RUN groupadd --system --gid 10001 fuseflow \
     && useradd --system --uid 10001 --gid fuseflow --home-dir /app --shell /usr/sbin/nologin fuseflow
 WORKDIR /app
-COPY --from=build /workspace/fuseflow-history/target/fuseflow-history-0.0.1-SNAPSHOT-exec.jar app.jar
+COPY --from=build --chown=10001:10001 /workspace/fuseflow-history/target/fuseflow-history-0.0.1-SNAPSHOT-exec.jar /app/app.jar
 USER 10001:10001
 EXPOSE 9090 8081
 ENTRYPOINT ["java", "-XX:MaxRAMPercentage=75", "-jar", "/app/app.jar"]

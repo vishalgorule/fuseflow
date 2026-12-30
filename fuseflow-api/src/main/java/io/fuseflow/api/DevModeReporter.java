@@ -8,7 +8,7 @@ import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Component;
 
 /**
- * Reports startup with the dev profile, which enables automatic database migrations.
+ * Reports startup with the dev profile, which runs history and matching in the API process.
  */
 @Component
 @Profile("dev")
@@ -18,6 +18,6 @@ class DevModeReporter implements ApplicationRunner {
 
     @Override
     public void run(ApplicationArguments args) {
-        log.info("FuseFlow API started with dev profile; history and matching run as separate services");
+        log.info("FuseFlow API started with dev profile; history and matching run in process");
     }
 }

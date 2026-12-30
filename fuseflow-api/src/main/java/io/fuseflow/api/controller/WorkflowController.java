@@ -41,7 +41,7 @@ public class WorkflowController {
 
     @PostMapping
     public Map<String, Object> start(
-            @PathVariable String ns, @RequestBody StartWorkflowBody body) {
+            @PathVariable("ns") String ns, @RequestBody StartWorkflowBody body) {
         StartWorkflowResult result =
                 workflowService.start(
                         ns,
@@ -67,17 +67,17 @@ public class WorkflowController {
 
     @GetMapping("/count")
     public Map<String, Object> count(
-            @PathVariable String ns, @RequestParam(required = false) String query) {
+            @PathVariable("ns") String ns, @RequestParam(value = "query", required = false) String query) {
         return Map.of("count", workflowService.count(ns, query));
     }
 
     @GetMapping
     public Map<String, Object> list(
-            @PathVariable String ns,
-            @RequestParam(required = false) String query,
-            @RequestParam(required = false, defaultValue = "20") int pageSize,
-            @RequestParam(required = false) String nextPageToken,
-            @RequestParam(required = false) String orderBy) {
+            @PathVariable("ns") String ns,
+            @RequestParam(value = "query", required = false) String query,
+            @RequestParam(value = "pageSize", required = false, defaultValue = "20") int pageSize,
+            @RequestParam(value = "nextPageToken", required = false) String nextPageToken,
+            @RequestParam(value = "orderBy", required = false) String orderBy) {
         VisibilityPage page =
                 workflowService.list(ns, query, pageSize, nextPageToken, orderBy);
         Map<String, Object> response = new LinkedHashMap<>();
@@ -88,21 +88,23 @@ public class WorkflowController {
 
     @GetMapping("/{workflowId}")
     public WorkflowDescription describe(
-            @PathVariable String ns,
-            @PathVariable String workflowId,
-            @RequestParam(required = false) String runId) {
+            @PathVariable("ns") String ns,
+            @PathVariable("workflowId") String workflowId,
+            @RequestParam(value = "runId", required = false) String runId) {
         return workflowService.describe(ns, workflowId, runId);
     }
 
     @GetMapping("/{workflowId}/history")
     public Map<String, Object> history(
-            @PathVariable String ns,
-            @PathVariable String workflowId,
-            @RequestParam(required = false) String runId,
-            @RequestParam(required = false) String nextPageToken,
-            @RequestParam(required = false) Long fromEventId,
-            @RequestParam(required = false) Integer maxBytes,
-            @RequestParam(required = false, defaultValue = "false") boolean waitForNewEvent) {
+            @PathVariable("ns") String ns,
+            @PathVariable("workflowId") String workflowId,
+            @RequestParam(value = "runId", required = false) String runId,
+            @RequestParam(value = "nextPageToken", required = false) String nextPageToken,
+            @RequestParam(value = "fromEventId", required = false) Long fromEventId,
+            @RequestParam(value = "maxBytes", required = false) Integer maxBytes,
+            @RequestParam(
+                    value = "waitForNewEvent", required = false, defaultValue = "false")
+                    boolean waitForNewEvent) {
         WorkflowHistory history =
                 workflowService.history(
                         ns,
@@ -130,8 +132,8 @@ public class WorkflowController {
 
     @PostMapping("/{workflowId}/terminate")
     public Map<String, Object> terminate(
-            @PathVariable String ns,
-            @PathVariable String workflowId,
+            @PathVariable("ns") String ns,
+            @PathVariable("workflowId") String workflowId,
             @RequestBody(required = false) TerminateWorkflowBody body) {
         workflowService.terminate(
                 ns,
@@ -145,17 +147,17 @@ public class WorkflowController {
 
     @DeleteMapping("/{workflowId}")
     public ResponseEntity<Void> delete(
-            @PathVariable String ns,
-            @PathVariable String workflowId,
-            @RequestParam(required = false) String runId) {
+            @PathVariable("ns") String ns,
+            @PathVariable("workflowId") String workflowId,
+            @RequestParam(value = "runId", required = false) String runId) {
         workflowService.delete(ns, workflowId, runId);
         return ResponseEntity.noContent().build();
     }
 
     @PostMapping("/{workflowId}/signal")
     public Map<String, Object> signal(
-            @PathVariable String ns,
-            @PathVariable String workflowId,
+            @PathVariable("ns") String ns,
+            @PathVariable("workflowId") String workflowId,
             @RequestBody SignalBody body) {
         workflowService.signal(
                 ns,
@@ -173,8 +175,8 @@ public class WorkflowController {
 
     @PostMapping("/{workflowId}/signal-with-start")
     public Map<String, Object> signalWithStart(
-            @PathVariable String ns,
-            @PathVariable String workflowId,
+            @PathVariable("ns") String ns,
+            @PathVariable("workflowId") String workflowId,
             @RequestBody SignalWithStartBody body) {
         StartWorkflowResult result =
                 workflowService.signalWithStart(
@@ -203,8 +205,8 @@ public class WorkflowController {
 
     @PostMapping("/{workflowId}/cancel")
     public Map<String, Object> cancel(
-            @PathVariable String ns,
-            @PathVariable String workflowId,
+            @PathVariable("ns") String ns,
+            @PathVariable("workflowId") String workflowId,
             @RequestBody(required = false) CancelWorkflowBody body) {
         workflowService.cancel(
                 ns,
@@ -221,8 +223,8 @@ public class WorkflowController {
 
     @PostMapping("/{workflowId}/query")
     public Map<String, Object> query(
-            @PathVariable String ns,
-            @PathVariable String workflowId,
+            @PathVariable("ns") String ns,
+            @PathVariable("workflowId") String workflowId,
             @RequestBody QueryBody body) {
         QueryWorkflowResult result =
                 workflowService.query(
@@ -248,8 +250,8 @@ public class WorkflowController {
 
     @PostMapping("/{workflowId}/updates")
     public Map<String, Object> update(
-            @PathVariable String ns,
-            @PathVariable String workflowId,
+            @PathVariable("ns") String ns,
+            @PathVariable("workflowId") String workflowId,
             @RequestBody UpdateBody body) {
         UpdateWorkflowResult result =
                 workflowService.update(

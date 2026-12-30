@@ -62,7 +62,25 @@ final class ActivityTaskHandler {
             if (polled.isEmpty()) {
                 return Optional.empty();
             }
-            MatchingTask task = polled.get();
+            Optional<PolledActivityTask> handled =
+                    handlePolledActivityTask(polled.get(), request, deadlineNanos);
+            if (handled.isPresent()) {
+                return handled;
+            }
+            if (System.nanoTime() >= deadlineNanos) {
+                return Optional.empty();
+            }
+        }
+    }
+
+    Optional<PolledActivityTask> handlePolled(
+            MatchingTask task, PollActivityTaskRequest request) {
+        long deadlineNanos = HistorySupport.deadlineNanos(request.timeout());
+        return handlePolledActivityTask(task, request, deadlineNanos);
+    }
+
+    private Optional<PolledActivityTask> handlePolledActivityTask(
+            MatchingTask task, PollActivityTaskRequest request, long deadlineNanos) {
             while (true) {
                 try {
                     Map<String, Object> payload = Json.readMap(task.payloadJson());
@@ -75,6 +93,9 @@ final class ActivityTaskHandler {
                             Json.longValue(payload, MatchingFields.SCHEDULED_EVENT_ID, 0);
                     int attempt = Json.intValue(payload, MatchingFields.ATTEMPT, 1);
                     int shardId = support.shardIdFor(request.namespaceId(), workflowId);
+                    if (support.remoteOwnerId(shardId) != null) {
+                        throw new PollForwardException(shardId, task, request);
+                    }
                     long rangeId = support.ensureOwned(shardId);
                     LoadedExecution loaded;
                     try {
@@ -225,6 +246,16 @@ final class ActivityTaskHandler {
                                             ? pending.idempotencyKey()
                                             : Json.string(payload, MatchingFields.IDEMPOTENCY_KEY)));
                 } catch (HistoryException e) {
+                    String failedWorkflowId =
+                            Json.string(
+                                    Json.readMap(task.payloadJson()), MatchingFields.WORKFLOW_ID);
+                    if (failedWorkflowId != null) {
+                        int failedShardId =
+                                support.shardIdFor(request.namespaceId(), failedWorkflowId);
+                        if (support.remoteOwnerId(failedShardId) != null) {
+                            throw new PollForwardException(failedShardId, task, request);
+                        }
+                    }
                     if ((e.code() == Code.UNAVAILABLE || e.code() == Code.OWNER_MISMATCH)
                             && System.nanoTime() < deadlineNanos) {
                         try {
@@ -239,7 +270,6 @@ final class ActivityTaskHandler {
                 }
             }
 
-        }
     }
 
     void respondCompleted(String taskToken, Object result) {

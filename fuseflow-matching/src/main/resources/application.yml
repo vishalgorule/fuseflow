@@ -10,6 +10,8 @@ spring:
     url: ${FUSEFLOW_DB_URL:jdbc:postgresql://localhost:5432/fuseflow_metadata}
     username: ${FUSEFLOW_DB_USER:fuseflow}
     password: ${FUSEFLOW_DB_PASSWORD:fuseflow}
+    hikari:
+      maximum-pool-size: ${FUSEFLOW_DB_POOL_MAX:5}
 
 fuseflow:
   matching:
@@ -47,4 +49,4 @@ management:
           include: livenessState
         readiness:
           additional-path: server:/readyz
-          include: readinessState
+          include: readinessState,schema

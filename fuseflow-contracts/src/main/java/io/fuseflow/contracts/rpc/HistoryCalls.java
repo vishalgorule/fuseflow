@@ -1,5 +1,8 @@
 package io.fuseflow.contracts.rpc;
 
+import io.fuseflow.contracts.matching.MatchingTask;
+import io.fuseflow.contracts.model.PollActivityTaskRequest;
+import io.fuseflow.contracts.model.PollWorkflowTaskRequest;
 import io.fuseflow.contracts.model.StickyAttributes;
 import io.fuseflow.contracts.model.WorkflowCommand;
 
@@ -75,6 +78,14 @@ public final class HistoryCalls {
             StickyAttributes stickyAttributes,
             boolean queryOnly,
             long timeoutMs) {
+    }
+
+    public record AcceptPolledWorkflowTask(
+            MatchingTask task, PollWorkflowTaskRequest request) {
+    }
+
+    public record AcceptPolledActivityTask(
+            MatchingTask task, PollActivityTaskRequest request) {
     }
 
     public record RespondWorkflowTaskCompleted(

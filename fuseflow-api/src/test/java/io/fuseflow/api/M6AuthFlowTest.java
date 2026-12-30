@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import io.fuseflow.api.auth.ApiRateLimiter;
 import io.fuseflow.api.v1.DescribeTaskQueueRequest;
 import io.fuseflow.api.v1.DescribeTaskQueueResponse;
 import io.fuseflow.api.v1.PollWorkflowTaskQueueRequest;
@@ -23,7 +24,10 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
+import org.springframework.context.annotation.Primary;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -37,7 +41,10 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -84,6 +91,17 @@ class M6AuthFlowTest {
 
     @Value("${local.server.port}")
     int port;
+
+    @TestConfiguration
+    static class FixedRateLimiterConfiguration {
+        @Bean
+        @Primary
+        ApiRateLimiter rateLimiter() {
+            // Keep each rate-limit window fixed so the test does not depend on request timing.
+            return new ApiRateLimiter(
+                    Clock.fixed(Instant.parse("2026-01-01T00:00:00Z"), ZoneOffset.UTC));
+        }
+    }
 
     private final HttpClient http = HttpClient.newHttpClient();
     private ManagedChannel channel;

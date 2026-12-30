@@ -1,0 +1,43 @@
+# syntax=docker/dockerfile:1
+FROM eclipse-temurin:25-jdk AS build
+
+ARG VERSION=dev
+ARG GIT_COMMIT=unknown
+
+WORKDIR /workspace
+
+COPY mvnw .
+COPY .mvn .mvn
+COPY pom.xml .
+COPY fuseflow-persistence/pom.xml fuseflow-persistence/pom.xml
+COPY fuseflow-contracts/pom.xml fuseflow-contracts/pom.xml
+COPY fuseflow-sdk/pom.xml fuseflow-sdk/pom.xml
+COPY fuseflow-history/pom.xml fuseflow-history/pom.xml
+COPY fuseflow-matching/pom.xml fuseflow-matching/pom.xml
+COPY fuseflow-api/pom.xml fuseflow-api/pom.xml
+COPY fuseflow-internal-worker/pom.xml fuseflow-internal-worker/pom.xml
+COPY fuseflow-example/pom.xml fuseflow-example/pom.xml
+
+RUN chmod +x mvnw && ./mvnw -B -pl fuseflow-persistence -am dependency:go-offline
+
+COPY fuseflow-persistence/src fuseflow-persistence/src
+COPY fuseflow-contracts/src fuseflow-contracts/src
+
+RUN ./mvnw -B -pl fuseflow-persistence -am -DskipTests package dependency:copy-dependencies \
+        -DincludeScope=runtime -DoutputDirectory=/workspace/lib
+
+FROM eclipse-temurin:25-jre
+
+ARG VERSION=dev
+ARG GIT_COMMIT=unknown
+LABEL org.opencontainers.image.title="fuseflow-migrate" \
+      org.opencontainers.image.version="${VERSION}" \
+      org.opencontainers.image.revision="${GIT_COMMIT}"
+
+RUN groupadd --system --gid 10001 fuseflow \
+    && useradd --system --uid 10001 --gid fuseflow --home-dir /app --shell /usr/sbin/nologin fuseflow
+WORKDIR /app
+COPY --from=build --chown=10001:10001 /workspace/fuseflow-persistence/target/fuseflow-persistence-0.0.1-SNAPSHOT.jar /app/app.jar
+COPY --from=build --chown=10001:10001 /workspace/lib /app/lib
+USER 10001:10001
+ENTRYPOINT ["java", "-cp", "/app/app.jar:/app/lib/*", "io.fuseflow.persistence.migration.PersistenceMigrations"]

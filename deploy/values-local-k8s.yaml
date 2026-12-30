@@ -1,0 +1,90 @@
+cluster:
+  shardCount: 256
+  preset: ""
+
+env: local
+
+secrets:
+  create: false
+  existingSecret: fuseflow-secrets
+
+images:
+  api:
+    repository: fuseflow-api
+    tag: local
+  history:
+    repository: fuseflow-history
+    tag: local
+  matching:
+    repository: fuseflow-matching
+    tag: local
+  internalWorker:
+    repository: fuseflow-internal-worker
+    tag: local
+  migrate:
+    repository: fuseflow-migrate
+    tag: local
+
+api:
+  replicas: 3
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: 500m
+      memory: 1Gi
+  hpa:
+    enabled: true
+    minReplicas: 3
+    maxReplicas: 6
+
+history:
+  replicas: 3
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: 500m
+      memory: 1Gi
+
+matching:
+  replicas: 3
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: 500m
+      memory: 768Mi
+
+internalWorker:
+  replicas: 3
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      cpu: 250m
+      memory: 384Mi
+
+dashboard:
+  enabled: false
+
+migrate:
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      cpu: 250m
+      memory: 256Mi
+
+affinity:
+  nodeAffinity:
+    requiredDuringSchedulingIgnoredDuringExecution:
+      nodeSelectorTerms:
+        - matchExpressions:
+            - key: node-role.kubernetes.io/control-plane
+              operator: DoesNotExist

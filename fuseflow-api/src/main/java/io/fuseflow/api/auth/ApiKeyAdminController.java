@@ -50,7 +50,7 @@ public class ApiKeyAdminController {
     }
 
     @DeleteMapping("/{keyId}")
-    public Map<String, Object> revoke(@PathVariable String keyId) {
+    public Map<String, Object> revoke(@PathVariable("keyId") String keyId) {
         UUID id;
         try {
             id = UUID.fromString(keyId);

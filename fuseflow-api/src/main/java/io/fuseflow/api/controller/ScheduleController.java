@@ -37,7 +37,7 @@ public class ScheduleController {
 
     @PostMapping
     public ResponseEntity<Map<String, Object>> create(
-            @PathVariable String ns, @RequestBody CreateScheduleBody body) {
+            @PathVariable("ns") String ns, @RequestBody CreateScheduleBody body) {
         ScheduleManager.ScheduleView view =
                 scheduleManager.create(
                         ns,
@@ -52,7 +52,7 @@ public class ScheduleController {
     }
 
     @GetMapping
-    public List<Map<String, Object>> list(@PathVariable String ns) {
+    public List<Map<String, Object>> list(@PathVariable("ns") String ns) {
         List<Map<String, Object>> result = new ArrayList<>();
         for (Schedule schedule : scheduleManager.list(ns)) {
             result.add(toMap(new ScheduleManager.ScheduleView(schedule, List.of())));
@@ -62,9 +62,9 @@ public class ScheduleController {
 
     @GetMapping("/{scheduleId}")
     public Map<String, Object> describe(
-            @PathVariable String ns,
-            @PathVariable String scheduleId,
-            @RequestParam(required = false) Integer runLimit) {
+            @PathVariable("ns") String ns,
+            @PathVariable("scheduleId") String scheduleId,
+            @RequestParam(value = "runLimit", required = false) Integer runLimit) {
         return toMap(
                 scheduleManager.describe(
                         ns, scheduleId, runLimit == null ? 0 : runLimit));
@@ -72,8 +72,8 @@ public class ScheduleController {
 
     @PatchMapping("/{scheduleId}")
     public Map<String, Object> patch(
-            @PathVariable String ns,
-            @PathVariable String scheduleId,
+            @PathVariable("ns") String ns,
+            @PathVariable("scheduleId") String scheduleId,
             @RequestBody PatchScheduleBody body) {
         Schedule schedule =
                 scheduleManager.patch(
@@ -90,7 +90,7 @@ public class ScheduleController {
 
     @PostMapping("/{scheduleId}/pause")
     public Map<String, Object> pause(
-            @PathVariable String ns, @PathVariable String scheduleId) {
+            @PathVariable("ns") String ns, @PathVariable("scheduleId") String scheduleId) {
         return toMap(
                 new ScheduleManager.ScheduleView(
                         scheduleManager.pause(ns, scheduleId), List.of()));
@@ -98,7 +98,7 @@ public class ScheduleController {
 
     @PostMapping("/{scheduleId}/unpause")
     public Map<String, Object> unpause(
-            @PathVariable String ns, @PathVariable String scheduleId) {
+            @PathVariable("ns") String ns, @PathVariable("scheduleId") String scheduleId) {
         return toMap(
                 new ScheduleManager.ScheduleView(
                         scheduleManager.unpause(ns, scheduleId), List.of()));
@@ -106,8 +106,8 @@ public class ScheduleController {
 
     @PostMapping("/{scheduleId}/trigger")
     public Map<String, Object> trigger(
-            @PathVariable String ns,
-            @PathVariable String scheduleId,
+            @PathVariable("ns") String ns,
+            @PathVariable("scheduleId") String scheduleId,
             @RequestBody(required = false) TriggerBody body) {
         ScheduleManager.TriggerResult result =
                 scheduleManager.trigger(
@@ -124,8 +124,8 @@ public class ScheduleController {
 
     @PostMapping("/{scheduleId}/backfill")
     public Map<String, Object> backfill(
-            @PathVariable String ns,
-            @PathVariable String scheduleId,
+            @PathVariable("ns") String ns,
+            @PathVariable("scheduleId") String scheduleId,
             @RequestBody BackfillBody body) {
         ScheduleManager.BackfillResult result =
                 scheduleManager.backfill(
@@ -143,7 +143,7 @@ public class ScheduleController {
 
     @DeleteMapping("/{scheduleId}")
     public ResponseEntity<Void> delete(
-            @PathVariable String ns, @PathVariable String scheduleId) {
+            @PathVariable("ns") String ns, @PathVariable("scheduleId") String scheduleId) {
         scheduleManager.delete(ns, scheduleId);
         return ResponseEntity.noContent().build();
     }

@@ -239,7 +239,7 @@ public final class MixedLoad {
 
     private static Response postResponse(String baseUrl, String path, String body)
             throws Exception {
-        HttpRequest request = HttpRequest.newBuilder(URI.create(baseUrl + path))
+        HttpRequest request = withAuth(HttpRequest.newBuilder(URI.create(baseUrl + path)))
                 .timeout(Duration.ofSeconds(30))
                 .header("Content-Type", "application/json")
                 .POST(HttpRequest.BodyPublishers.ofString(body))
@@ -249,7 +249,7 @@ public final class MixedLoad {
     }
 
     private static Response get(String baseUrl, String path) throws Exception {
-        HttpRequest request = HttpRequest.newBuilder(URI.create(baseUrl + path))
+        HttpRequest request = withAuth(HttpRequest.newBuilder(URI.create(baseUrl + path)))
                 .timeout(Duration.ofSeconds(30))
                 .GET()
                 .build();
@@ -295,6 +295,14 @@ public final class MixedLoad {
         int index = (int) Math.ceil(percentile * sortedMicros.size()) - 1;
         index = Math.max(0, Math.min(sortedMicros.size() - 1, index));
         return sortedMicros.get(index) / 1000.0;
+    }
+
+    private static HttpRequest.Builder withAuth(HttpRequest.Builder builder) {
+        String token = System.getenv("FUSEFLOW_API_TOKEN");
+        if (token != null && !token.isBlank()) {
+            builder.header("Authorization", "Bearer " + token.trim());
+        }
+        return builder;
     }
 
     private static String escape(String value) {

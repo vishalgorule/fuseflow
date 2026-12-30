@@ -21,6 +21,7 @@ public final class OrderWorkerApp {
         String namespace = env("FUSEFLOW_NAMESPACE", "orders");
         String taskQueue = env("FUSEFLOW_TASK_QUEUE", "orders");
         String identity = env("FUSEFLOW_WORKER_IDENTITY", "order-worker-1");
+        String apiKey = env("FUSEFLOW_API_KEY", "");
         int workflowConcurrency = intEnv("FUSEFLOW_WORKER_MAX_WORKFLOW_CONCURRENCY", 8);
         int activityConcurrency = intEnv("FUSEFLOW_WORKER_MAX_ACTIVITY_CONCURRENCY", 32);
         int activityPollers = intEnv("FUSEFLOW_WORKER_ACTIVITY_POLLERS", 4);
@@ -30,6 +31,7 @@ public final class OrderWorkerApp {
                         .endpoint(endpoint)
                         .namespace(namespace)
                         .taskQueue(taskQueue)
+                        .apiKey(apiKey)
                         .identity(identity)
                         .stickyScheduleToStartTimeout(Duration.ofSeconds(5))
                         .maxWorkflowTaskConcurrency(workflowConcurrency)

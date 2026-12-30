@@ -1,5 +1,19 @@
 name: fuseflow
 
+x-build-args: &build-args
+  VERSION: ${FUSEFLOW_VERSION:-local}
+  GIT_COMMIT: ${FUSEFLOW_GIT_COMMIT:-unknown}
+
+x-http-healthcheck: &http-healthcheck
+  test:
+    - CMD-SHELL
+    - >-
+      bash -c "exec 3<>/dev/tcp/127.0.0.1/8081 && printf 'GET /readyz HTTP/1.0\r\n\r\n' >&3 && grep -q '200' <&3"
+  interval: 5s
+  timeout: 3s
+  retries: 20
+  start_period: 20s
+
 services:
   postgres:
     image: postgres:16
@@ -18,89 +32,168 @@ services:
       retries: 10
 
   migrate:
-    image: flyway/flyway:11
-    command:
-      - "-url=jdbc:postgresql://postgres:5432/fuseflow_metadata"
-      - "-user=${FUSEFLOW_DB_USER:-fuseflow}"
-      - "-password=${FUSEFLOW_DB_PASSWORD:-fuseflow}"
-      - "-locations=filesystem:/flyway/migrations"
-      - "-connectRetries=10"
-      - "migrate"
-    volumes:
-      - ./fuseflow-persistence/src/main/resources/db/migration:/flyway/migrations:ro
+    image: fuseflow-migrate:${FUSEFLOW_VERSION:-local}
+    build:
+      context: .
+      dockerfile: Dockerfile.migrate
+      args: *build-args
+    environment:
+      FUSEFLOW_DB_URL: jdbc:postgresql://postgres:5432/fuseflow_metadata
+      FUSEFLOW_DB_USER: ${FUSEFLOW_DB_USER:-fuseflow}
+      FUSEFLOW_DB_PASSWORD: ${FUSEFLOW_DB_PASSWORD:-fuseflow}
+      FUSEFLOW_DB_CONNECT_RETRIES: "10"
+    restart: "no"
     depends_on:
       postgres:
         condition: service_healthy
 
   history:
+    profiles: ["core"]
+    image: fuseflow-history:${FUSEFLOW_VERSION:-local}
     build:
       context: .
       dockerfile: Dockerfile.history
+      args: *build-args
     environment:
       FUSEFLOW_DB_URL: jdbc:postgresql://postgres:5432/fuseflow_metadata
+      FUSEFLOW_DB_USER: ${FUSEFLOW_DB_USER:-fuseflow}
+      FUSEFLOW_DB_PASSWORD: ${FUSEFLOW_DB_PASSWORD:-fuseflow}
+      FUSEFLOW_SHARD_COUNT: "256"
       FUSEFLOW_GRPC_PORT: "9090"
       FUSEFLOW_MANAGEMENT_PORT: "8081"
       FUSEFLOW_HISTORY_NODE_ID: history-1
       FUSEFLOW_HISTORY_NODE_ADDRESS: history:9090
       FUSEFLOW_MATCHING_ENDPOINT: matching:9090
+    healthcheck: *http-healthcheck
     depends_on:
       migrate:
         condition: service_completed_successfully
 
   matching:
+    profiles: ["core"]
+    image: fuseflow-matching:${FUSEFLOW_VERSION:-local}
     build:
       context: .
       dockerfile: Dockerfile.matching
+      args: *build-args
     environment:
       FUSEFLOW_DB_URL: jdbc:postgresql://postgres:5432/fuseflow_metadata
+      FUSEFLOW_DB_USER: ${FUSEFLOW_DB_USER:-fuseflow}
+      FUSEFLOW_DB_PASSWORD: ${FUSEFLOW_DB_PASSWORD:-fuseflow}
       FUSEFLOW_GRPC_PORT: "9090"
       FUSEFLOW_MANAGEMENT_PORT: "8081"
       FUSEFLOW_MATCHING_NODE_ID: matching-1
       FUSEFLOW_MATCHING_NODE_ADDRESS: matching:9090
+    healthcheck: *http-healthcheck
     depends_on:
       migrate:
         condition: service_completed_successfully
 
   api:
+    profiles: ["core"]
+    image: fuseflow-api:${FUSEFLOW_VERSION:-local}
     build:
       context: .
       dockerfile: Dockerfile.api
+      args: *build-args
     environment:
       FUSEFLOW_DB_URL: jdbc:postgresql://postgres:5432/fuseflow_metadata
+      FUSEFLOW_DB_USER: ${FUSEFLOW_DB_USER:-fuseflow}
+      FUSEFLOW_DB_PASSWORD: ${FUSEFLOW_DB_PASSWORD:-fuseflow}
+      FUSEFLOW_SHARD_COUNT: "256"
       FUSEFLOW_API_PORT: "8080"
       FUSEFLOW_MANAGEMENT_PORT: "8081"
       FUSEFLOW_GRPC_PORT: "9090"
       FUSEFLOW_HISTORY_ENDPOINT: history:9090
       FUSEFLOW_MATCHING_ENDPOINT: matching:9090
+      FUSEFLOW_AUTH_ENABLED: "true"
+      FUSEFLOW_JWT_SECRET: ${FUSEFLOW_JWT_SECRET:-fuseflow-local-jwt-secret-change-before-production}
+      FUSEFLOW_BOOTSTRAP_ADMIN_USERNAME: ${FUSEFLOW_BOOTSTRAP_ADMIN_USERNAME:-admin}
+      FUSEFLOW_BOOTSTRAP_ADMIN_PASSWORD: ${FUSEFLOW_BOOTSTRAP_ADMIN_PASSWORD:-change-me}
+      FUSEFLOW_INTERNAL_API_KEY: ${FUSEFLOW_INTERNAL_API_KEY:-fsk_local_internal_worker_key_change_me}
     ports:
       - "8080:8080"
       - "8081:8081"
       - "9090:9090"
+    healthcheck: *http-healthcheck
     depends_on:
       migrate:
         condition: service_completed_successfully
       history:
-        condition: service_started
+        condition: service_healthy
       matching:
-        condition: service_started
+        condition: service_healthy
 
   internal-worker:
+    profiles: ["core"]
+    image: fuseflow-internal-worker:${FUSEFLOW_VERSION:-local}
     build:
       context: .
       dockerfile: Dockerfile.internal-worker
+      args: *build-args
     environment:
       FUSEFLOW_ENDPOINT: api:9090
       FUSEFLOW_HISTORY_ENDPOINT: history:9090
       FUSEFLOW_MATCHING_ENDPOINT: matching:9090
+      FUSEFLOW_INTERNAL_WORKER_PORT: "8081"
+      FUSEFLOW_API_KEY: ${FUSEFLOW_INTERNAL_API_KEY:-fsk_local_internal_worker_key_change_me}
+    healthcheck: *http-healthcheck
     depends_on:
       migrate:
         condition: service_completed_successfully
       history:
-        condition: service_started
+        condition: service_healthy
       matching:
-        condition: service_started
+        condition: service_healthy
       api:
-        condition: service_started
+        condition: service_healthy
+
+  worker:
+    profiles: ["with-worker"]
+    image: fuseflow-example:${FUSEFLOW_VERSION:-local}
+    build:
+      context: .
+      dockerfile: Dockerfile.example
+      args: *build-args
+    environment:
+      FUSEFLOW_ENDPOINT: api:9090
+      FUSEFLOW_NAMESPACE: ${FUSEFLOW_EXAMPLE_NAMESPACE:-orders}
+      FUSEFLOW_TASK_QUEUE: orders
+      FUSEFLOW_WORKER_IDENTITY: compose-worker-1
+      FUSEFLOW_API_KEY: ${FUSEFLOW_WORKER_API_KEY:-${FUSEFLOW_INTERNAL_API_KEY:-fsk_local_internal_worker_key_change_me}}
+    depends_on:
+      api:
+        condition: service_healthy
+
+  dev:
+    profiles: ["dev"]
+    image: fuseflow-api:${FUSEFLOW_VERSION:-local}
+    build:
+      context: .
+      dockerfile: Dockerfile.api
+      args: *build-args
+    environment:
+      SPRING_PROFILES_ACTIVE: dev
+      FUSEFLOW_DB_URL: jdbc:postgresql://postgres:5432/fuseflow_metadata
+      FUSEFLOW_DB_USER: ${FUSEFLOW_DB_USER:-fuseflow}
+      FUSEFLOW_DB_PASSWORD: ${FUSEFLOW_DB_PASSWORD:-fuseflow}
+      FUSEFLOW_SHARD_COUNT: "256"
+      FUSEFLOW_API_PORT: "8080"
+      FUSEFLOW_MANAGEMENT_PORT: "8081"
+      FUSEFLOW_GRPC_PORT: "9090"
+      FUSEFLOW_AUTH_ENABLED: "false"
+      FUSEFLOW_HISTORY_NODE_ID: history-dev
+      FUSEFLOW_HISTORY_NODE_ADDRESS: dev:9090
+      FUSEFLOW_MATCHING_NODE_ID: matching-dev
+      FUSEFLOW_MATCHING_NODE_ADDRESS: dev:9090
+    ports:
+      - "8080:8080"
+      - "8081:8081"
+      - "9090:9090"
+    healthcheck: *http-healthcheck
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
 
 volumes:
   fuseflow-postgres:

@@ -1,0 +1,143 @@
+global:
+  imagePullPolicy: IfNotPresent
+
+images:
+  api:
+    repository: fuseflow-api
+    tag: local
+  history:
+    repository: fuseflow-history
+    tag: local
+  matching:
+    repository: fuseflow-matching
+    tag: local
+  internalWorker:
+    repository: fuseflow-internal-worker
+    tag: local
+  migrate:
+    repository: fuseflow-migrate
+    tag: local
+  dashboard:
+    repository: fuseflow-dashboard
+    tag: local
+
+serviceAccounts:
+  api: sa-api
+  history: sa-history
+  matching: sa-matching
+  internalWorker: sa-internal-worker
+  dashboard: sa-dashboard
+  migrate: sa-migrate
+
+database:
+  host: postgres
+  port: 5432
+  name: fuseflow_metadata
+  sslMode: disable
+
+cluster:
+  shardCount: 256
+  preset: ""
+
+env: kubernetes
+
+secrets:
+  create: true
+  existingSecret: fuseflow-secrets
+  dbUsername: fuseflow
+  dbPassword: fuseflow
+  jwtSecret: fuseflow-local-jwt-secret-change-before-production
+  bootstrapAdminUsername: admin
+  bootstrapAdminPassword: change-me
+  internalApiKey: fsk_local_internal_worker_key_change_me
+
+api:
+  replicas: 3
+  resources:
+    requests:
+      cpu: "1"
+      memory: 2Gi
+    limits:
+      cpu: "2"
+      memory: 4Gi
+  hpa:
+    enabled: true
+    minReplicas: 3
+    maxReplicas: 10
+    cpuUtilization: 70
+    extraMetrics: []
+
+history:
+  replicas: 3
+  resources:
+    requests:
+      cpu: "1"
+      memory: 3Gi
+    limits:
+      cpu: "2"
+      memory: 6Gi
+
+matching:
+  replicas: 3
+  resources:
+    requests:
+      cpu: 500m
+      memory: 1Gi
+    limits:
+      cpu: "2"
+      memory: 4Gi
+
+internalWorker:
+  replicas: 3
+  resources:
+    requests:
+      cpu: 250m
+      memory: 512Mi
+    limits:
+      cpu: "1"
+      memory: 1Gi
+
+dashboard:
+  enabled: false
+  replicas: 2
+  port: 8080
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      cpu: 200m
+      memory: 128Mi
+  hpa:
+    enabled: true
+    minReplicas: 2
+    maxReplicas: 6
+    cpuUtilization: 70
+
+migrate:
+  enabled: true
+  backoffLimit: 6
+  connectRetries: 10
+  resources:
+    requests:
+      cpu: 250m
+      memory: 512Mi
+    limits:
+      cpu: "1"
+      memory: 1Gi
+
+podDisruptionBudgets:
+  api:
+    minAvailable: 2
+  history:
+    minAvailable: 2
+  matching:
+    minAvailable: 2
+  internalWorker:
+    minAvailable: 2
+  dashboard:
+    minAvailable: 1
+
+affinity: {}
+nodeSelector: {}
+tolerations: []
