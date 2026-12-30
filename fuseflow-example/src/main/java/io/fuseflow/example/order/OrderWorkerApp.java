@@ -1,5 +1,10 @@
 package io.fuseflow.example.order;
 
+import io.fuseflow.example.fulfillment.NotifyCustomerActivityImpl;
+import io.fuseflow.example.fulfillment.OrderFulfillmentWorkflowImpl;
+import io.fuseflow.example.fulfillment.ReserveInventoryActivityImpl;
+import io.fuseflow.example.fulfillment.ShipOrderActivityImpl;
+import io.fuseflow.example.fulfillment.ValidateOrderActivityImpl;
 import io.fuseflow.example.load.LoadActivityImpl;
 import io.fuseflow.example.load.LoadWorkflowImpl;
 import io.fuseflow.sdk.worker.Worker;
@@ -43,6 +48,11 @@ public final class OrderWorkerApp {
                         .addActivity(PaymentActivityImpl.class)
                         .addWorkflow(LoadWorkflowImpl.class)
                         .addActivity(LoadActivityImpl.class)
+                        .addWorkflow(OrderFulfillmentWorkflowImpl.class)
+                        .addActivity(ValidateOrderActivityImpl.class)
+                        .addActivity(ReserveInventoryActivityImpl.class)
+                        .addActivity(ShipOrderActivityImpl.class)
+                        .addActivity(NotifyCustomerActivityImpl.class)
                         .build();
         worker.start();
         Runtime.getRuntime()
